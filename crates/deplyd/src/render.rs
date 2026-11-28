@@ -298,10 +298,31 @@ fn pending_for_target(context: &Context, web: &WebBase, pending: Option<&Vec<Ent
         return;
     }
 
-    let id_width = pending.iter().map(|e| e.id.len()).max().unwrap_or(0);
     let names = author_width_for(context.author.as_deref(), pending.iter().copied());
-    for (index, entry) in pending.iter().enumerate() {
-        let label = if index == 0 { "pending" } else { "" };
+    entry_rows("pending", &pending, names, web, WARN);
+
+    let last = page.skip + pending.len();
+    if last < all.len() {
+        let mark = term::glyphs();
+        field_styled(
+            "",
+            &format!("{} more  {}  --skip {last}", all.len() - last, mark.dot),
+            DIM,
+        );
+    }
+}
+
+/// One row per change, the label on the first only.
+fn entry_rows(
+    label: &str,
+    entries: &[&Entry],
+    names: Option<usize>,
+    web: &WebBase,
+    style: anstyle::Style,
+) {
+    let id_width = entries.iter().map(|e| e.id.len()).max().unwrap_or(0);
+    for (index, entry) in entries.iter().enumerate() {
+        let label = if index == 0 { label } else { "" };
         let linked = link_for(entry, web);
         let pad = id_width.saturating_sub(entry.id.len());
         let who = author_cell(entry, names);
@@ -313,18 +334,71 @@ fn pending_for_target(context: &Context, web: &WebBase, pending: Option<&Vec<Ent
                 "",
                 term::fit(&entry.title, used)
             ),
-            WARN,
+            style,
         );
     }
+}
 
-    let last = page.skip + pending.len();
-    if last < all.len() {
-        let mark = term::glyphs();
+/// What one run deployed to each target, and the changes it brought since the
+/// deploy before it.
+pub fn run(
+    context: &Context,
+    run: &deplyd_core::github::Run,
+    deployed: &TargetSet,
+    earlier: &TargetSet,
+    lists: &[Option<Vec<Entry>>],
+    repo: &deplyd_core::repo::Repo,
+    web: &WebBase,
+) {
+    let mark = term::glyphs();
+    let linked_run = term::link(&format!("run {}", run.id), &run.html_url);
+
+    println!();
+    let count = deployed.targets.len();
+    let plural = if count == 1 { "target" } else { "targets" };
+    println!(
+        "{DIM}{}{linked_run}  {}  {count} {plural}{DIM:#}",
+        context.environment_phrase(),
+        mark.dot
+    );
+    println!();
+
+    for (target, list) in deployed.targets.iter().zip(lists) {
+        let scope = if target.scope.is_empty() {
+            "everything".to_string()
+        } else {
+            target.scope.join(", ")
+        };
+        println!("  {BOLD}{}{BOLD:#}  {DIM}{scope}{DIM:#}", target.label);
+        verdict_line(target, repo, web, &mark);
+
+        let Some(previous) = earlier.get(&target.label) else {
+            field_styled(
+                "before",
+                "not among the recent runs, so what it brought is unknown",
+                WARN,
+            );
+            println!();
+            continue;
+        };
+        let (short, _, subject) = commit_parts(repo, &previous.sha);
+        let linked = term::link(&short, &web.commit(&previous.sha));
+        let when = deplyd_core::when::local_minute(&previous.deployed_at).unwrap_or_default();
+        let used = 4 + term::FIELD + 1 + short.len() + 2 + when.len() + 2;
         field_styled(
-            "",
-            &format!("{} more  {}  --skip {last}", all.len() - last, mark.dot),
+            "before",
+            &format!("{linked}  {when}  {}", term::fit(&subject, used)),
             DIM,
         );
+
+        let entries: Vec<&Entry> = list.iter().flatten().collect();
+        if entries.is_empty() {
+            field("brought", "nothing new for this target");
+        } else {
+            let names = author_width_for(None, entries.iter().copied());
+            entry_rows("brought", &entries, names, web, anstyle::Style::new());
+        }
+        println!();
     }
 }
 

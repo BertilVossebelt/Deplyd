@@ -56,6 +56,7 @@ what about.
 deplyd status                     what each target is running, what is pending, and your changes in it
        status pr <number>         is that pull request live?
        status commit <ref>        is that commit live? any ref, HEAD included
+       status run <id>            what that deploy run brought, per target
 
        watch                      deploys and changes going live, as they happen
        watch pr <number>          the same, until that pull request is live
