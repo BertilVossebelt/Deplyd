@@ -23,6 +23,10 @@ anstyle = { workspace = true }
 serde_json = { workspace = true }
 terminal_size = "0.4.4"
 
+# Puts the logo on deplyd.exe; Windows binaries are only built on Windows.
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1.34", default-features = false }
+
 [dev-dependencies]
 insta = { workspace = true }
 serde_json.workspace = true
