@@ -219,6 +219,31 @@ impl Status {
     ) {
         let live = std::mem::take(&mut self.live);
         self.live = hide_sync_pull_requests(live, sync_branches, github, cache);
+        self.repage();
+    }
+
+    /// Turns the commits of each pull request merged with a merge commit into one
+    /// row for that pull request, then pages what is left.
+    pub fn group_merged_pull_requests(
+        &mut self,
+        repo: &Repo,
+        targets: &[Target],
+        sync_branches: &[String],
+        cache: &mut Cache,
+    ) {
+        let since = oldest(&self.live);
+        let mut merged = Vec::new();
+        for target in targets {
+            merged.extend(merged_pull_requests(repo, &target.sha, since, cache));
+        }
+        cache.save();
+
+        let live = std::mem::take(&mut self.live);
+        self.live = group_by_pull_request(live, merged, sync_branches);
+        self.repage();
+    }
+
+    fn repage(&mut self) {
         self.page = self
             .live
             .iter()
@@ -229,13 +254,180 @@ impl Status {
     }
 }
 
+/// A pull request merged with a merge commit, and the commits it brought in.
+struct MergedPullRequest {
+    number: u32,
+    title: String,
+    branch: String,
+    /// The merge commit, short like the rows' shas.
+    sha: String,
+    when: i64,
+    /// Full shas, so they stay valid when git starts abbreviating longer.
+    commits: Vec<String>,
+}
+
 /// The changes in a target's scope that the default branch has and the target does
 /// not run yet. `None` when there is no default branch to compare against.
 pub fn pending(repo: &Repo, target: &Target, author: Option<&str>) -> Option<Vec<Entry>> {
-    let branch = repo.default_branch()?;
-    let range = format!("{}..{}", target.sha, branch);
+    let range = pending_range(repo, target)?;
     let found = records(repo, &[&range], &target.scope, &target.label, author);
     Some(found.map(|found| merge_records(&found)).unwrap_or_default())
+}
+
+/// The pending list with the commits of each pull request merged with a merge
+/// commit turned into one row for that pull request.
+pub fn group_pending(
+    entries: Vec<Entry>,
+    repo: &Repo,
+    target: &Target,
+    sync_branches: &[String],
+    cache: &mut Cache,
+) -> Vec<Entry> {
+    let Some(range) = pending_range(repo, target) else {
+        return entries;
+    };
+    let merged = merged_pull_requests(repo, &range, oldest(&entries), cache);
+    cache.save();
+    group_by_pull_request(entries, merged, sync_branches)
+}
+
+fn pending_range(repo: &Repo, target: &Target) -> Option<String> {
+    let branch = repo.default_branch()?;
+    Some(format!("{}..{}", target.sha, branch))
+}
+
+fn oldest(entries: &[Entry]) -> i64 {
+    entries.iter().map(|entry| entry.when).min().unwrap_or(0)
+}
+
+/// Pull requests merged with a merge commit since a moment, found by the subject
+/// GitHub writes: "Merge pull request #412 from acme/feature".
+fn merged_pull_requests(
+    repo: &Repo,
+    revision: &str,
+    since: i64,
+    cache: &mut Cache,
+) -> Vec<MergedPullRequest> {
+    // A merge is made after the commits it brings in, so older ones bring in
+    // nothing listed.
+    let since = format!("--since=@{since}");
+    let args = [
+        "--merges",
+        &since,
+        "--format=%H%x09%h%x09%ct%x09%s%x09%b%x1e",
+        revision,
+    ];
+    let Ok(output) = repo.run(Verb::Log, &args) else {
+        return Vec::new();
+    };
+
+    let mut found = Vec::new();
+    for record in output.stdout.split('\x1e') {
+        let mut parts = record.trim().splitn(5, '\t');
+        let (Some(full), Some(sha), Some(when), Some(subject)) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let Some((number, branch)) = parse_merge_subject(subject) else {
+            continue;
+        };
+        let body = parts.next().unwrap_or_default();
+        let title = body
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or(subject);
+
+        // A merge commit proves the pull request was merged, which the cache asks.
+        cache.remember_pull_request_branch(number, &branch);
+        found.push(MergedPullRequest {
+            number,
+            title: title.to_string(),
+            branch,
+            sha: sha.to_string(),
+            when: when.parse().unwrap_or_default(),
+            commits: commits_in_merge(repo, full, cache),
+        });
+    }
+    found
+}
+
+/// "Merge pull request #412 from acme/feature/x" gives 412 and "feature/x".
+fn parse_merge_subject(subject: &str) -> Option<(u32, String)> {
+    let rest = subject.strip_prefix("Merge pull request #")?;
+    let (number, source) = rest.split_once(" from ")?;
+    let number = number.trim().parse().ok()?;
+    let source = source.trim();
+    // The owner comes first; the branch after it can hold slashes of its own.
+    let branch = source.split_once('/').map_or(source, |(_, branch)| branch);
+    Some((number, branch.to_string()))
+}
+
+/// The commits a merge brought in: on its second parent and not on its first.
+fn commits_in_merge(repo: &Repo, merge: &str, cache: &mut Cache) -> Vec<String> {
+    if let Some(known) = cache.commits_for_merge(merge) {
+        return known.to_vec();
+    }
+    let range = format!("{merge}^1..{merge}^2");
+    let Ok(output) = repo.run(Verb::Log, &["--no-merges", "--format=%H", &range]) else {
+        return Vec::new();
+    };
+    let commits: Vec<String> = output.lines().into_iter().map(str::to_string).collect();
+    cache.remember_merge_commits(merge, &commits);
+    commits
+}
+
+/// Replaces the rows of commits that came in through a pull request with one row
+/// for that pull request, where the newest of them was.
+fn group_by_pull_request(
+    entries: Vec<Entry>,
+    mut merged: Vec<MergedPullRequest>,
+    sync_branches: &[String],
+) -> Vec<Entry> {
+    let Some(first) = entries.first() else {
+        return entries;
+    };
+    let length = first.sha.len();
+
+    // Oldest first, and a commit keeps the first pull request it is found in: one
+    // merged into another one's branch shows on its own. A sync pull request
+    // claims nothing, so the changes it carries keep their own rows.
+    merged.sort_by_key(|pull_request| pull_request.when);
+    let mut owners: HashMap<String, &MergedPullRequest> = HashMap::new();
+    for pull_request in &merged {
+        if sync_branches.contains(&pull_request.branch) {
+            continue;
+        }
+        for commit in &pull_request.commits {
+            let short = commit.get(..length).unwrap_or(commit);
+            owners.entry(short.to_string()).or_insert(pull_request);
+        }
+    }
+
+    let mut rows: HashMap<u32, usize> = HashMap::new();
+    let mut grouped: Vec<Entry> = Vec::new();
+    for entry in entries {
+        let Some(pull_request) = owners.get(&entry.sha) else {
+            grouped.push(entry);
+            continue;
+        };
+        if let Some(&index) = rows.get(&pull_request.number) {
+            if grouped[index].label != entry.label {
+                grouped[index].label = "COMBINED".to_string();
+            }
+            continue;
+        }
+        rows.insert(pull_request.number, grouped.len());
+        grouped.push(Entry {
+            id: format!("PR #{}", pull_request.number),
+            pull_request: Some(pull_request.number),
+            title: pull_request.title.clone(),
+            sha: pull_request.sha.clone(),
+            ..entry
+        });
+    }
+    grouped
 }
 
 /// Leaves out pull requests opened from a sync branch. A squash-merged sync carries

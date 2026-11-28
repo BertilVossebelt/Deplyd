@@ -424,6 +424,15 @@ fn main() -> ExitCode {
                 Err(error) => render::stop(&error.to_string(), &[]),
             };
             let sync_branches = context.sync_branches();
+            let group = context.group_merged_commits();
+            if group {
+                report.group_merged_pull_requests(
+                    &repo,
+                    &targets.targets,
+                    sync_branches,
+                    &mut cache,
+                );
+            }
             report.hide_sync_pull_requests(sync_branches, &github, &mut cache);
 
             if options.json {
@@ -453,8 +462,17 @@ fn main() -> ExitCode {
                     .targets
                     .iter()
                     .map(|target| {
-                        let pending =
+                        let mut pending =
                             deplyd_core::report::pending(&repo, target, context.author.as_deref())?;
+                        if group {
+                            pending = deplyd_core::report::group_pending(
+                                pending,
+                                &repo,
+                                target,
+                                sync_branches,
+                                &mut cache,
+                            );
+                        }
                         Some(deplyd_core::report::hide_sync_pull_requests(
                             pending,
                             sync_branches,
@@ -812,7 +830,7 @@ fn watch_loop(
     let _ = repo.fetch_again();
 
     loop {
-        let report = match deplyd_core::report::status(
+        let mut report = match deplyd_core::report::status(
             repo,
             &targets.targets,
             context.author.as_deref(),
@@ -823,6 +841,14 @@ fn watch_loop(
             Ok(report) => report,
             Err(error) => render::stop(&error.to_string(), &[]),
         };
+        if context.group_merged_commits() {
+            report.group_merged_pull_requests(
+                repo,
+                &targets.targets,
+                context.sync_branches(),
+                cache,
+            );
+        }
 
         // Asked before the events: a refused look saw an empty GitHub, and
         // treating that as the truth reports everything gone, then new.

@@ -290,7 +290,8 @@ fixes.
     "API": ["services/api"],
     "WEB": ["services/web"]
   },
-  "syncBranches": ["main", "staging"]
+  "syncBranches": ["main", "staging"],
+  "groupMergedCommits": true
 }
 ```
 
@@ -303,6 +304,7 @@ fixes.
 | `targetJobs`                    | a job that should be a target and is not                                    |
 | `scopes`                        | which paths a target covers. Keyed by the label reported                    |
 | `syncBranches`                  | a squash-merged pull request from one of these branches, like `main` into `staging`, showing up as a change. Costs one GitHub request per pull request, once |
+| `groupMergedCommits`            | each commit of a pull request merged with a merge commit showing up as its own row. `true` shows one row per pull request. Costs one git call per merge, once |
 
 ### What detection looks for
 
