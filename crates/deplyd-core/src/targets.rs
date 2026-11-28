@@ -34,6 +34,8 @@ pub enum ShaSource {
     RunLog,
     /// The log was gone or unusable, so this is what the deployment names.
     DeploymentRecord,
+    /// A deployment made outside Actions, which names its commit itself.
+    Deployment,
 }
 
 impl ShaSource {
@@ -42,6 +44,7 @@ impl ShaSource {
             ShaSource::RunRef => "the run's own ref",
             ShaSource::RunLog => "the run log",
             ShaSource::DeploymentRecord => "the deployment record",
+            ShaSource::Deployment => "the deployment",
         }
     }
 }
@@ -370,12 +373,18 @@ pub fn build(
         examined += 1;
         let before = targets.len();
 
-        for job in github.jobs(run.id) {
-            match target_from_job(context, repo, github, run, &job, &targets, cache) {
-                Ok(Some(target)) => targets.push(target),
-                Ok(None) => {}
-                Err((name, why)) => {
-                    ignored_jobs.insert(name, why);
+        if run.from_deployment {
+            if let Some(target) = target_from_deployment(context, run, &targets) {
+                targets.push(target);
+            }
+        } else {
+            for job in github.jobs(run.id) {
+                match target_from_job(context, repo, github, run, &job, &targets, cache) {
+                    Ok(Some(target)) => targets.push(target),
+                    Ok(None) => {}
+                    Err((name, why)) => {
+                        ignored_jobs.insert(name, why);
+                    }
                 }
             }
         }
@@ -403,7 +412,12 @@ fn prefetch_wave(github: &GitHub, successful: &[&Run], from: usize) -> usize {
     if from >= end {
         return from;
     }
-    let ids: Vec<u64> = successful[from..end].iter().map(|run| run.id).collect();
+    // A deployment made outside Actions has no jobs to ask for.
+    let ids: Vec<u64> = successful[from..end]
+        .iter()
+        .filter(|run| !run.from_deployment)
+        .map(|run| run.id)
+        .collect();
     github.prefetch_jobs(&ids);
     end
 }
@@ -432,7 +446,19 @@ fn plan_log_fetches(
         }
         let before = labels.len();
 
-        for job in github.jobs(run.id) {
+        if run.from_deployment {
+            let label = deployment_label(&run.name);
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        let jobs = if run.from_deployment {
+            Vec::new()
+        } else {
+            github.jobs(run.id)
+        };
+
+        for job in jobs {
             if !job.succeeded() || job.steps.len() < 3 {
                 continue;
             }
@@ -477,6 +503,41 @@ fn plan_log_fetches(
 }
 
 type JobSkipped = (String, String);
+
+/// The label of a deployment's environment: "Production – opg-shop" is OPG-SHOP,
+/// the part that names what was deployed. A name without such a part is the label.
+pub fn deployment_label(environment: &str) -> String {
+    let (_, project) = crate::context::split_deployment_environment(environment);
+    target_label(project)
+}
+
+/// A target from a deployment made outside Actions. The deployment names its
+/// commit itself, with no log or job to read it from.
+fn target_from_deployment(context: &Context, run: &Run, known: &[Target]) -> Option<Target> {
+    let label = deployment_label(&run.name);
+    if known.iter().any(|target| target.label == label) {
+        return None;
+    }
+
+    Some(Target {
+        scope: context.scope_override(&label).unwrap_or_default(),
+        label,
+        job: run.name.clone(),
+        run_id: run.id,
+        run_url: run.html_url.clone(),
+        run_created_at: run.created_at.clone(),
+        deployed_at: run.updated_at.clone(),
+        run_workflow_file: run.workflow_file.clone(),
+        sha: run.head_sha.clone(),
+        sha_is_exact: true,
+        sha_source: ShaSource::Deployment,
+        sha_warning: String::new(),
+        corroborated: false,
+        skipped: Vec::new(),
+        concerns: Vec::new(),
+        server: None,
+    })
+}
 
 fn target_from_job(
     context: &Context,
@@ -764,4 +825,16 @@ fn run_did_anything(run: &Run, github: &GitHub) -> bool {
         .jobs(run.id)
         .iter()
         .any(|job| job.conclusion.as_deref() != Some("skipped") && job.started_at.is_some())
+}
+
+#[cfg(test)]
+mod deployment_label_tests {
+    use super::deployment_label;
+
+    #[test]
+    fn a_deployment_is_labelled_by_what_it_deployed() {
+        assert_eq!(deployment_label("Production \u{2013} opg-shop"), "OPG-SHOP");
+        assert_eq!(deployment_label("staging - storefront"), "STOREFRONT");
+        assert_eq!(deployment_label("production"), "PRODUCTION");
+    }
 }

@@ -346,7 +346,8 @@ fixes.
       "target": "WEB",
       "url": "https://www.example.com/version.txt"
     }
-  ]
+  ],
+  "deployments": ["Production – web", "Preview – web"]
 }
 ```
 
@@ -360,6 +361,7 @@ fixes.
 | `scopes`                        | which paths a target covers. Keyed by the label reported                    |
 | `syncBranches`                  | a squash-merged pull request from one of these branches, like `main` into `staging`, showing up as a change. Costs one GitHub request per pull request, once |
 | `groupMergedCommits`            | each commit of a pull request merged with a merge commit showing up as its own row. `true` shows one row per pull request. Costs one git call per merge, once |
+| `deployments`                   | deploys made outside Actions, like Vercel's, being left out. GitHub Deployment environments whose deployments count as deploys too |
 | `verify`                        | no proof that the server runs the deployed commit. `url` is asked with a GET on every look. `field` is a dotted path to the commit in a JSON answer; without it the whole answer is read. The commit may sit inside other text, like `0.2.829+b23de9a393`, and may be short. Without `environment` or `target` it applies to all of them. The first match wins |
 
 ### What detection looks for
@@ -374,6 +376,18 @@ fixes.
 
 A job's name becomes its label, so `deploy-api` reports as `API`. Environments are
 optional: a repo with one `deploy.yml` and none at all works.
+
+### Deploys outside Actions
+
+Vercel and similar services deploy without a workflow, and record each deploy on
+GitHub as a deployment, with its commit. When a repository has no deploy workflow,
+deplyd reads those instead. Each environment becomes a target, labelled by the
+part after the dash, so `Production – storefront` reports as `STOREFRONT` under
+`-E production`. In a repository that has deploy workflows too, name the
+environments in `deployments`.
+
+A deployment names its commit itself, so there is no log to read. It shows in
+`list runs` as a deployment, and `status run` takes its ID.
 
 ## Read-only
 
@@ -405,7 +419,8 @@ These are kept to a minimum and never change your remote repository. The excepti
   you ask for it with `--at-login` or `--at-boot`. The only thing it writes outside its own directory
 ## Limitations
 
-- Deploys outside GitHub Actions are invisible. There is no run to read.
+- Deploys outside GitHub Actions are seen only through GitHub Deployments. A service
+  that records none is invisible.
 - Workflows that deploy a branch input or call another workflow need the run log, and
   GitHub deletes logs after the retention period. Past that the target is `UNCERTAIN`.
 - One workflow serving several environments needs its jobs to declare `environment:`.

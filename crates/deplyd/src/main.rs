@@ -186,9 +186,9 @@ fn main() -> ExitCode {
         .map(|value| value as usize)
         .unwrap_or(deplyd_core::report::DEFAULT_DEPTH);
 
-    let mut context = match Context::build(repo.root(), author, settings) {
+    let mut context = match Context::build(repo.root(), author.clone(), settings.clone()) {
         Ok(context) => context,
-        Err(error) => stop_for_context(&error, &repo),
+        Err(error) => build_from_deployments(&repo, author, settings, error),
     };
 
     if matches!(
@@ -701,6 +701,38 @@ fn resolve_author(requested: &Option<String>, settings: &Settings, repo: &Repo) 
             "It normally comes from git config user.name, which is not set here.".into(),
         ],
     )
+}
+
+/// A repository with no deploy workflow may still deploy, through Vercel for
+/// one, which GitHub records as deployments. Asked only once the workflows have
+/// nothing to say, so other repositories spend no request on it.
+fn build_from_deployments(
+    repo: &Repo,
+    author: Option<String>,
+    settings: Settings,
+    error: ContextError,
+) -> Context {
+    let no_deploy_workflow = matches!(
+        error,
+        ContextError::NoWorkflowDirectory(_) | ContextError::NoDeployWorkflows { .. }
+    );
+    // Without a GitHub origin there are no deployments to ask about either.
+    let on_github = repo
+        .config("remote.origin.url")
+        .is_some_and(|url| credential::parse_remote(&url).is_some());
+    if !no_deploy_workflow || !on_github {
+        stop_for_context(&error, repo);
+    }
+
+    let (github, _, _) = open_github(repo);
+    let found = github.deployment_environments();
+    if found.is_empty() {
+        stop_for_context(&error, repo);
+    }
+    match Context::build_with_deployments(repo.root(), author, settings, found) {
+        Ok(context) => context,
+        Err(error) => stop_for_context(&error, repo),
+    }
 }
 
 fn open_github(repo: &Repo) -> (GitHub, (String, String), WebBase) {
@@ -1501,10 +1533,28 @@ fn collect_runs(
 
     runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     runs.dedup_by_key(|run| run.id);
+    runs = narrow_to_environment(context, github, output, runs);
 
+    // Deployments made outside Actions name their environment themselves, so they
+    // join after the narrowing.
+    for environment in context.deployments_for_environment() {
+        runs.extend(github.deployment_runs(&environment));
+    }
+    runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    runs
+}
+
+/// The runs that deployed the chosen environment, when the workflows alone do not
+/// say.
+fn narrow_to_environment(
+    context: &Context,
+    github: &GitHub,
+    output: &Output,
+    runs: Vec<deplyd_core::github::Run>,
+) -> Vec<deplyd_core::github::Run> {
     // The API does not expose dispatch inputs, but it does record a deployment per
     // environment linking back to the run that created it.
-    if !context.environment.is_empty() && !context.narrowed_by_name {
+    if !runs.is_empty() && !context.environment.is_empty() && !context.narrowed_by_name {
         let matching = github.deployments(&context.environment);
         if matching.is_empty() {
             output.note(&format!(
