@@ -484,6 +484,7 @@ fn main() -> ExitCode {
                     &repo,
                     &targets.targets,
                     sync_branches,
+                    &github,
                     &mut cache,
                 );
             }
@@ -525,6 +526,7 @@ fn main() -> ExitCode {
                                 &repo,
                                 target,
                                 sync_branches,
+                                &github,
                                 &mut cache,
                             );
                         }
@@ -1037,6 +1039,7 @@ fn changes_of_run(
                 &previous.sha,
                 target,
                 sync_branches,
+                github,
                 cache,
             );
         }
@@ -1212,6 +1215,7 @@ fn watch_loop(
                 repo,
                 &targets.targets,
                 context.sync_branches(),
+                github,
                 cache,
             );
         }

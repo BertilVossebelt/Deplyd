@@ -106,6 +106,13 @@ impl Sandbox {
         self.head()
     }
 
+    /// Merges a branch the way github.com does when the repository uses the pull
+    /// request title as the merge commit subject.
+    pub fn merge_pull_request_titled(&self, number: u32, branch: &str, title: &str, when: &str) {
+        let subject = format!("{title} (#{number})");
+        self.git_at(&["merge", "-q", "--no-ff", "-m", &subject, branch], when);
+    }
+
     pub fn head(&self) -> String {
         self.run_git(&["rev-parse", "HEAD"]).trim().to_string()
     }
