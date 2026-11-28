@@ -30,6 +30,12 @@ pub struct Run {
     pub status: String,
     pub conclusion: Option<String>,
     pub head_sha: String,
+    /// The workflow's display name, like "Deploy Production".
+    #[serde(default)]
+    pub name: String,
+    /// The number GitHub shows after the name. Counts per workflow.
+    #[serde(default)]
+    pub run_number: u64,
 
     /// Filled in by deplyd, not by GitHub: which workflow file this run came from.
     #[serde(skip)]

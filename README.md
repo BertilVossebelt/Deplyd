@@ -67,6 +67,7 @@ deplyd status                     what each target is running, what is pending, 
        watch log <id>             what a watcher last said
 
        list environments          environments that -E accepts
+       list runs                  recent deploy runs, with their IDs
        list authors               names that -A accepts
        list watchers              what is watching in the background
        list hooks                 scripts a watcher kicks

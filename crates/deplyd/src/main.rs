@@ -296,6 +296,16 @@ fn main() -> ExitCode {
         context.environment_phrase()
     ));
 
+    if matches!(
+        command,
+        Command::List {
+            what: ListWhat::Runs,
+            ..
+        }
+    ) {
+        return list_runs(&context, &repo, &github, &output);
+    }
+
     if let Some(run_id) = run_id {
         return report_run(&context, &repo, &github, &mut cache, &web, &output, run_id);
     }
@@ -783,6 +793,15 @@ fn read_run_id(id: Option<&String>) -> u64 {
 
 /// What one deploy run brought to each target it deployed: the changes since
 /// that target's deploy before it.
+fn list_runs(context: &Context, repo: &Repo, github: &GitHub, output: &Output) -> ExitCode {
+    let runs = collect_runs(context, github, output);
+    if let Some(wait) = github.rate_limited() {
+        stop_for_spent_allowance(wait);
+    }
+    render::runs(context, &runs, repo);
+    ExitCode::SUCCESS
+}
+
 fn report_run(
     context: &Context,
     repo: &Repo,
