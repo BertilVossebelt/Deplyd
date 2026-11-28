@@ -13,6 +13,10 @@ use deplyd_core::verdict::{
 
 use crate::term::{self, ACCENT, BAD, BOLD, DIM, OK, WARN, WebBase};
 
+/// Where the values of `config` start, and where they start inside a section.
+const LABEL: usize = 17;
+const ROW: usize = LABEL - 2;
+
 /// "2026-09-24 10:58".
 const DATE_WIDTH: usize = 16;
 
@@ -876,12 +880,23 @@ pub fn config(context: &Context) {
     let workflows: Vec<_> = context.environment_facts().collect();
     let needing_log = workflows.iter().filter(|fact| fact.needs_log()).count();
 
+    let selected = if context.environment.is_empty() {
+        "none".to_string()
+    } else {
+        context.environment.clone()
+    };
+    let environments = if context.environments.len() > 1 {
+        format!("  {DIM}(of {}){DIM:#}", context.environments.join(", "))
+    } else {
+        String::new()
+    };
+
     println!();
-    println!("Repo           {}", context.repo_root.display());
-    println!("Environments   {}", context.environments.join(", "));
-    println!("Selected       {}", context.environment);
+    println!("{:<LABEL$} {}", "Repo", shown_path(&context.repo_root));
+    println!("{:<LABEL$} {selected}{environments}", "Environment");
     println!(
-        "Author         {}",
+        "{:<LABEL$} {}",
+        "Author",
         context.author.as_deref().unwrap_or("everyone")
     );
     println!();
@@ -904,44 +919,84 @@ pub fn config(context: &Context) {
     for (scope, files) in groups {
         for (index, file) in files.iter().enumerate() {
             let shown = if index == 0 { scope.as_str() } else { "" };
-            println!("  {shown:<16} {file}");
+            println!("  {shown:<ROW$} {file}");
         }
     }
+
+    let scopes = context
+        .overrides
+        .as_ref()
+        .map(|overrides| &overrides.scopes)
+        .filter(|scopes| !scopes.is_empty());
+    if let Some(scopes) = scopes {
+        println!();
+        println!("{ACCENT}Scopes set by hand{ACCENT:#}");
+        for (label, paths) in scopes {
+            let covers = if paths.is_empty() {
+                "everything".to_string()
+            } else {
+                paths.join(", ")
+            };
+            println!("  {label:<ROW$} {covers}");
+        }
+    }
+
+    let commit_source = if needing_log == 0 {
+        "the run's own ref".to_string()
+    } else if needing_log == workflows.len() {
+        "the run log (the workflows deploy a branch input or call other workflows)".to_string()
+    } else {
+        format!(
+            "the run log for {needing_log} of {}, the run's own ref for the rest",
+            workflows.len()
+        )
+    };
 
     println!();
-    if needing_log == 0 {
-        println!("{DIM}Commit source  the run's own ref{DIM:#}");
-    } else if needing_log == workflows.len() {
-        println!(
-            "{DIM}Commit source  the run log - these workflows deploy a branch input or call other workflows{DIM:#}"
-        );
-    } else {
-        println!(
-            "{DIM}Commit source  the run log for {needing_log} of {}, the run's own ref for the rest{DIM:#}",
-            workflows.len()
-        );
-    }
+    println!("{ACCENT}Detection{ACCENT:#}");
+    println!("  {:<ROW$} {commit_source}", "commit from");
     println!(
-        "{DIM}Ignored jobs   names containing {}{DIM:#}",
+        "  {:<ROW$} {}",
+        "ignored jobs",
         context.ignore_jobs.join(", ")
     );
+    if !context.target_jobs.is_empty() {
+        println!(
+            "  {:<ROW$} {}",
+            "target jobs",
+            context.target_jobs.join(", ")
+        );
+    }
+    let sync_branches = if context.sync_branches().is_empty() {
+        "none".to_string()
+    } else {
+        context.sync_branches().join(", ")
+    };
+    println!("  {:<ROW$} {sync_branches}", "sync branches");
+    let grouped = if context.group_merged_commits() {
+        "on"
+    } else {
+        "off"
+    };
+    println!("  {:<ROW$} {grouped}", "group merges");
 
-    if let Some(overrides) = &context.overrides {
-        for (label, paths) in &overrides.scopes {
-            println!("{DIM}Scope override {label} = {}{DIM:#}", paths.join(", "));
-        }
+    println!();
+    if context.overrides.is_some() {
+        let path = &context.override_location.path;
         let where_it_is = if context.override_location.shared {
-            "committed in the repo"
+            "in the repo"
         } else {
-            "kept beside deplyd"
+            "beside deplyd"
         };
         println!(
-            "{DIM}Overrides      {} ({where_it_is}){DIM:#}",
-            context.override_location.path.display()
+            "{:<LABEL$} {}  {DIM}({where_it_is}){DIM:#}",
+            "Overrides",
+            term::link(&shown_path(path), &term::file_url(path))
         );
     } else {
         println!(
-            "{DIM}No overrides   deplyd config init writes the above to a file you can correct{DIM:#}"
+            "{:<LABEL$} none  {DIM}deplyd config init writes the above to a file you can correct{DIM:#}",
+            "Overrides"
         );
     }
 
@@ -949,15 +1004,14 @@ pub fn config(context: &Context) {
     // workflow looks exactly like a repository that does not deploy.
     if !context.unreadable.is_empty() {
         println!();
-        println!(
-            "{WARN}Unreadable     {} workflow(s) could not be parsed and were left out:{WARN:#}",
-            context.unreadable.len()
-        );
+        let mut label = "Unreadable";
         for (file, error) in &context.unreadable {
-            println!("{WARN}               {file}: {error}{WARN:#}");
+            println!("{WARN}{label:<LABEL$} {file}: {error}{WARN:#}");
+            label = "";
         }
         println!(
-            "{DIM}               Set scopes and environments in .deplyd.json to cover them.{DIM:#}"
+            "{DIM}{:<LABEL$} These could not be parsed. Set scopes and environments in .deplyd.json to cover them.{DIM:#}",
+            ""
         );
     }
 
@@ -965,18 +1019,29 @@ pub fn config(context: &Context) {
     let unclaimed = context.unclaimed_deploy_workflows();
     if !unclaimed.is_empty() {
         println!();
-        println!(
-            "{WARN}Unclaimed      {} deploy workflow(s) belong to no environment:{WARN:#}",
-            unclaimed.len()
-        );
+        let mut label = "Unclaimed";
         for index in unclaimed {
-            println!("{WARN}               {}{WARN:#}", context.facts[index].file);
+            println!(
+                "{WARN}{label:<LABEL$} {}{WARN:#}",
+                context.facts[index].file
+            );
+            label = "";
         }
         println!(
-            "{DIM}               Name the environment in the file name, a job's environment, or .deplyd.json.{DIM:#}"
+            "{DIM}{:<LABEL$} Name the environment in the file name, a job's environment, or .deplyd.json.{DIM:#}",
+            ""
         );
     }
     println!();
+}
+
+/// A path with the platform's own separators, since git reports forward slashes.
+fn shown_path(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    if cfg!(windows) {
+        return text.replace('/', "\\");
+    }
+    text
 }
 
 pub fn authors(repo: &deplyd_core::repo::Repo) {

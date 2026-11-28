@@ -63,7 +63,7 @@ deplyd status                     what each target is running, what is pending, 
        watch commit <ref>         the same, for any ref
        watch stop <id>            ask a background watcher to stop, at boot too
        watch restart <id>         restart background watchers
-       watch run <id>             start an at-startup watch now
+       watch start <id>           start an at-startup watch now
        watch log <id>             what a watcher last said
 
        list environments          environments that -E accepts
@@ -163,11 +163,11 @@ It implies `--background`.
 deplyd watch --at-startup -E production
 deplyd list watchers            # marks it "at startup"
 deplyd watch stop a1b2c3        # stops it, and stops it coming back
-deplyd watch run d4e5f6         # start it now, without waiting for the next boot
+deplyd watch start d4e5f6       # start it now, without waiting for the next boot
 ```
 
 While one is not running, `list watchers` shows it as "next boot", with the id
-`watch run` takes.
+`watch start` takes.
 
 | Platform |                                                                                     |
 |----------|-------------------------------------------------------------------------------------|
