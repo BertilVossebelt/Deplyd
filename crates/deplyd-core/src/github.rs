@@ -50,6 +50,10 @@ pub struct Run {
     pub workflow_token: String,
     #[serde(skip)]
     pub needs_log: bool,
+    /// A GitHub Deployment made outside Actions, by Vercel for one, read as a run.
+    /// It has no jobs and no log; its id is the deployment's.
+    #[serde(skip)]
+    pub from_deployment: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -133,12 +137,25 @@ pub struct Deployment {
     pub sha: String,
     #[serde(default)]
     pub environment: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub creator: Option<Actor>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeploymentStatus {
     #[serde(default)]
     pub log_url: Option<String>,
+    /// success, failure, error, inactive, in_progress, queued or pending.
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub target_url: Option<String>,
+    #[serde(default)]
+    pub environment_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -180,6 +197,8 @@ struct Caches {
     deployment_shas: HashMap<String, String>,
     /// Which environments have already been walked.
     deployments_asked: HashMap<String, Vec<u64>>,
+    /// Deployments outside Actions, by environment, as runs.
+    deployment_runs_asked: HashMap<String, Vec<Run>>,
 }
 
 pub struct GitHub {
@@ -193,6 +212,9 @@ pub struct GitHub {
     /// Set when a listing failed and was handed on as an empty one. Kept apart
     /// from the caches for the same reason.
     missed: Mutex<bool>,
+    /// Deployments that finished, as runs. Kept across `forget`: their statuses
+    /// no longer change, so a watcher need not ask again every look.
+    settled_deployments: Mutex<HashMap<u64, Run>>,
 }
 
 impl GitHub {
@@ -204,6 +226,7 @@ impl GitHub {
             caches: Mutex::new(Caches::default()),
             paused: Mutex::new(None),
             missed: Mutex::new(false),
+            settled_deployments: Mutex::new(HashMap::new()),
         }
     }
 
@@ -541,6 +564,118 @@ impl GitHub {
         run_ids
     }
 
+    /// The environments whose newest deployment was made outside Actions, by
+    /// Vercel for one. One listing, and one status request per environment.
+    pub fn deployment_environments(&self) -> Vec<String> {
+        // As many as one request returns: previews come by the dozen, and the
+        // newest twenty can all be previews.
+        let route = Route::Deployments {
+            environment: None,
+            limit: 100,
+        };
+        let deployments: Vec<Deployment> = match self.get(&route) {
+            Ok(body) => serde_json::from_str(&body).unwrap_or_default(),
+            Err(_) => {
+                self.note_missed_read();
+                Vec::new()
+            }
+        };
+
+        let mut newest: Vec<&Deployment> = Vec::new();
+        for deployment in &deployments {
+            let seen = newest
+                .iter()
+                .any(|kept| kept.environment == deployment.environment);
+            if !seen && !deployment.environment.is_empty() {
+                newest.push(deployment);
+            }
+        }
+
+        let mut found = Vec::new();
+        for deployment in newest {
+            let statuses = self.deployment_statuses(deployment.id);
+            if !made_by_actions(&statuses) {
+                found.push(deployment.environment.clone());
+            }
+        }
+        found
+    }
+
+    /// The deployments of one environment that were made outside Actions, as runs,
+    /// newest first. Deployments that Actions made are read through their run.
+    pub fn deployment_runs(&self, environment: &str) -> Vec<Run> {
+        if let Ok(caches) = self.caches.lock()
+            && let Some(found) = caches.deployment_runs_asked.get(environment)
+        {
+            return found.clone();
+        }
+
+        let route = Route::Deployments {
+            environment: Some(environment.to_string()),
+            limit: DEPLOYMENTS_PER_ENVIRONMENT,
+        };
+        let deployments: Vec<Deployment> = match self.get(&route) {
+            Ok(body) => serde_json::from_str(&body).unwrap_or_default(),
+            Err(_) => {
+                self.note_missed_read();
+                Vec::new()
+            }
+        };
+
+        let mut runs: Vec<Run> = Vec::new();
+        for chunk in deployments.chunks(MAX_IN_FLIGHT) {
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|deployment| scope.spawn(move || self.deployment_run(deployment)))
+                    .collect();
+                for handle in handles {
+                    if let Ok(Some(run)) = handle.join() {
+                        runs.push(run);
+                    }
+                }
+            });
+        }
+
+        if let Ok(mut caches) = self.caches.lock() {
+            caches
+                .deployment_runs_asked
+                .insert(environment.to_string(), runs.clone());
+        }
+        runs
+    }
+
+    /// One deployment as a run, or None when Actions made it.
+    fn deployment_run(&self, deployment: &Deployment) -> Option<Run> {
+        if let Ok(settled) = self.settled_deployments.lock()
+            && let Some(found) = settled.get(&deployment.id)
+        {
+            return Some(found.clone());
+        }
+
+        let statuses = self.deployment_statuses(deployment.id);
+        if made_by_actions(&statuses) {
+            return None;
+        }
+        let run = run_from_deployment(deployment, statuses.first());
+        if run.completed()
+            && let Ok(mut settled) = self.settled_deployments.lock()
+        {
+            settled.insert(deployment.id, run.clone());
+        }
+        Some(run)
+    }
+
+    fn deployment_statuses(&self, deployment_id: u64) -> Vec<DeploymentStatus> {
+        self.get(&Route::DeploymentStatuses {
+            deployment_id,
+            limit: 5,
+        })
+        .ok()
+        .and_then(|body| serde_json::from_str(&body).ok())
+        .unwrap_or_default()
+    }
+
     /// The commit a deployment record names for a run, if one has been seen.
     pub fn deployment_sha(
         &self,
@@ -605,6 +740,61 @@ impl GitHub {
 
 fn deployment_key(run_id: u64, environment: &str) -> String {
     format!("{run_id}|{}", environment.to_lowercase())
+}
+
+/// A deployment Actions made links back to its run from one of its statuses.
+fn made_by_actions(statuses: &[DeploymentStatus]) -> bool {
+    statuses.iter().any(|status| {
+        status
+            .log_url
+            .as_deref()
+            .and_then(run_id_from_log_url)
+            .is_some()
+    })
+}
+
+/// A deployment in the shape of a run, from its newest status. A deployment that
+/// a newer one replaced reads `inactive`, and it did deploy, so it counts as a
+/// success.
+fn run_from_deployment(deployment: &Deployment, newest: Option<&DeploymentStatus>) -> Run {
+    let state = newest
+        .map(|status| status.state.as_str())
+        .unwrap_or("queued");
+    let (status, conclusion) = match state {
+        "success" | "inactive" => ("completed", Some("success")),
+        "failure" | "error" => ("completed", Some("failure")),
+        "in_progress" => ("in_progress", None),
+        _ => ("queued", None),
+    };
+    let url = newest
+        .and_then(|status| {
+            status
+                .target_url
+                .clone()
+                .or_else(|| status.log_url.clone())
+                .or_else(|| status.environment_url.clone())
+        })
+        .unwrap_or_default();
+    let updated_at = newest
+        .map(|status| status.created_at.clone())
+        .unwrap_or_else(|| deployment.created_at.clone());
+
+    Run {
+        id: deployment.id,
+        created_at: deployment.created_at.clone(),
+        html_url: url,
+        status: status.to_string(),
+        conclusion: conclusion.map(str::to_string),
+        head_sha: deployment.sha.clone(),
+        name: deployment.environment.clone(),
+        run_number: 0,
+        triggering_actor: deployment.creator.clone(),
+        updated_at,
+        workflow_file: deployment.environment.clone(),
+        workflow_token: crate::detect::token(&deployment.environment),
+        needs_log: false,
+        from_deployment: true,
+    }
 }
 
 /// A deployment status links back to the run that created it through its log URL.
@@ -695,6 +885,62 @@ mod quota_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn status(state: &str, log_url: Option<&str>) -> DeploymentStatus {
+        DeploymentStatus {
+            log_url: log_url.map(str::to_string),
+            state: state.to_string(),
+            created_at: "2026-11-27T15:05:00Z".to_string(),
+            target_url: Some("https://vercel.com/acme/shop/abc".to_string()),
+            environment_url: None,
+        }
+    }
+
+    fn vercel_deployment() -> Deployment {
+        Deployment {
+            id: 8111717504,
+            sha: "b5357988f".to_string(),
+            environment: "Production \u{2013} storefront".to_string(),
+            created_at: "2026-11-27T15:04:00Z".to_string(),
+            creator: Some(Actor {
+                login: "vercel[bot]".to_string(),
+            }),
+        }
+    }
+
+    #[test]
+    fn a_deployment_actions_made_is_told_apart_by_its_log_url() {
+        let actions = status(
+            "success",
+            Some("https://github.com/acme/widgets/actions/runs/10234567890"),
+        );
+        assert!(made_by_actions(&[actions]));
+        assert!(!made_by_actions(&[status("success", None)]));
+    }
+
+    #[test]
+    fn a_deployment_reads_as_a_run_by_its_newest_status() {
+        let deployment = vercel_deployment();
+
+        let live = run_from_deployment(&deployment, Some(&status("success", None)));
+        assert!(live.succeeded() && live.from_deployment);
+        assert_eq!(live.head_sha, "b5357988f");
+        assert_eq!(live.html_url, "https://vercel.com/acme/shop/abc");
+        assert_eq!(live.actor(), "vercel[bot]");
+
+        // Replaced by a newer one, it still deployed.
+        let replaced = run_from_deployment(&deployment, Some(&status("inactive", None)));
+        assert!(replaced.succeeded());
+
+        let broken = run_from_deployment(&deployment, Some(&status("error", None)));
+        assert!(broken.completed() && !broken.succeeded());
+
+        let going = run_from_deployment(&deployment, Some(&status("in_progress", None)));
+        assert!(!going.completed());
+
+        let unknown = run_from_deployment(&deployment, None);
+        assert!(!unknown.completed(), "no status yet is not a deploy");
+    }
 
     #[test]
     fn reads_a_run_id_out_of_a_deployment_log_url() {

@@ -169,8 +169,13 @@ pub fn target_summary(
         }
         server_field(target.server.as_ref());
 
+        let kind = if target.sha_source == ShaSource::Deployment {
+            "deployment"
+        } else {
+            "run"
+        };
         field(
-            "run",
+            kind,
             &term::link(&target.run_id.to_string(), &target.run_url),
         );
 
@@ -364,7 +369,14 @@ pub fn runs(context: &Context, runs: &[deplyd_core::github::Run], repo: &deplyd_
 
     let titles: Vec<String> = runs
         .iter()
-        .map(|run| format!("{} #{}", run.name, run.run_number))
+        .map(|run| {
+            // A deployment outside Actions has no run number.
+            if run.from_deployment {
+                format!("{} (deployment)", run.name)
+            } else {
+                format!("{} #{}", run.name, run.run_number)
+            }
+        })
         .collect();
     let title_width = titles.iter().map(String::len).max().unwrap_or(0);
     let id_width = runs
@@ -874,7 +886,26 @@ pub fn environments(context: &Context) {
 
     for name in &context.environments {
         let matched = context.workflows_for_environment(name);
-        println!("  {name:<width$}  {} workflow(s)", matched.len());
+        let deployments: Vec<&String> = context
+            .deployment_environments
+            .iter()
+            .filter(|deployment| {
+                let (kind, _) = deplyd_core::context::split_deployment_environment(deployment);
+                deplyd_core::context::resolve_alias(kind) == *name
+            })
+            .collect();
+        if deployments.is_empty() {
+            println!("  {name:<width$}  {} workflow(s)", matched.len());
+        } else {
+            println!(
+                "  {name:<width$}  {} workflow(s), {} deployment environment(s)",
+                matched.len(),
+                deployments.len()
+            );
+        }
+        for deployment in deployments {
+            println!("{DIM}  {:<width$}    {deployment}{DIM:#}", "");
+        }
         for index in matched {
             println!(
                 "{DIM}  {:<width$}    {}{DIM:#}",
@@ -933,6 +964,18 @@ pub fn config(context: &Context) {
         for (index, file) in files.iter().enumerate() {
             let shown = if index == 0 { scope.as_str() } else { "" };
             println!("  {shown:<ROW$} {file}");
+        }
+    }
+
+    if !context.deployment_environments.is_empty() {
+        println!();
+        println!(
+            "{ACCENT}Deployments outside Actions ({}){ACCENT:#}",
+            context.deployment_environments.len()
+        );
+        for name in &context.deployment_environments {
+            let label = deplyd_core::targets::deployment_label(name);
+            println!("  {label:<ROW$} {name}");
         }
     }
 

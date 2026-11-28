@@ -114,6 +114,8 @@ pub struct Context {
     /// When choosing an environment narrowed nothing, runs must be matched another
     /// way.
     pub narrowed_by_name: bool,
+    /// GitHub Deployment environments that deploy outside Actions, read as runs.
+    pub deployment_environments: Vec<String>,
 }
 
 impl Context {
@@ -123,6 +125,17 @@ impl Context {
         author: Option<String>,
         settings: Settings,
     ) -> Result<Self, ContextError> {
+        Self::build_with_deployments(repo_root, author, settings, Vec::new())
+    }
+
+    /// The same, with deployment environments found on GitHub. A repository that
+    /// deploys only that way, through Vercel for one, needs no deploy workflow.
+    pub fn build_with_deployments(
+        repo_root: &Path,
+        author: Option<String>,
+        settings: Settings,
+        found: Vec<String>,
+    ) -> Result<Self, ContextError> {
         let location = override_location(repo_root);
         let overrides =
             Override::load(&location.path).map_err(|reason| ContextError::UnreadableOverride {
@@ -130,15 +143,27 @@ impl Context {
                 reason,
             })?;
 
+        let mut deployment_environments = found;
+        let configured = overrides
+            .as_ref()
+            .map(|o| o.deployments.clone())
+            .unwrap_or_default();
+        for name in configured {
+            if !deployment_environments.contains(&name) {
+                deployment_environments.push(name);
+            }
+        }
+
         let directory = repo_root.join(".github/workflows");
-        if !directory.is_dir() {
+        if !directory.is_dir() && deployment_environments.is_empty() {
             return Err(ContextError::NoWorkflowDirectory(repo_root.to_path_buf()));
         }
 
         let mut facts = Vec::new();
         let mut unreadable = Vec::new();
         let mut files: Vec<PathBuf> = std::fs::read_dir(&directory)
-            .map_err(|_| ContextError::NoWorkflowDirectory(repo_root.to_path_buf()))?
+            .into_iter()
+            .flatten()
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| {
@@ -205,7 +230,7 @@ impl Context {
                 .collect();
         }
 
-        if deploy_workflows.is_empty() {
+        if deploy_workflows.is_empty() && deployment_environments.is_empty() {
             return Err(ContextError::NoDeployWorkflows {
                 pattern: deploy_pattern,
                 looked_at: facts.len() + unreadable.len(),
@@ -244,6 +269,7 @@ impl Context {
             environments: Vec::new(),
             environment: String::new(),
             narrowed_by_name: false,
+            deployment_environments,
         };
 
         context.environments = context.detect_environments();
@@ -301,6 +327,12 @@ impl Context {
             for option in &fact.input_environments {
                 add(option.clone(), &mut found);
             }
+        }
+
+        // 4. What deployments outside Actions name, by the part before the project.
+        for name in &self.deployment_environments {
+            let (kind, _) = split_deployment_environment(name);
+            add(resolve_alias(kind), &mut found);
         }
 
         found.sort();
@@ -439,6 +471,19 @@ impl Context {
             .collect()
     }
 
+    /// The deployment environments that belong to the chosen environment, or all
+    /// of them when none is chosen.
+    pub fn deployments_for_environment(&self) -> Vec<String> {
+        self.deployment_environments
+            .iter()
+            .filter(|name| {
+                let (kind, _) = split_deployment_environment(name);
+                self.environment.is_empty() || resolve_alias(kind) == self.environment
+            })
+            .cloned()
+            .collect()
+    }
+
     /// The scope set by hand for a label, if there is one.
     pub fn scope_override(&self, label: &str) -> Option<Vec<String>> {
         let overrides = self.overrides.as_ref()?;
@@ -487,6 +532,17 @@ impl Context {
     }
 }
 
+/// Splits a deployment environment like "Production – opg-shop" into the kind
+/// of environment and what was deployed. Without a dash, both are the whole name.
+pub fn split_deployment_environment(name: &str) -> (&str, &str) {
+    for dash in [" \u{2013} ", " - "] {
+        if let Some((kind, project)) = name.split_once(dash) {
+            return (kind.trim(), project.trim());
+        }
+    }
+    (name, name)
+}
+
 /// Folds a declared environment name onto its canonical spelling, keeping its own
 /// name when it matches nothing known.
 pub fn resolve_alias(name: &str) -> String {
@@ -497,4 +553,25 @@ pub fn resolve_alias(name: &str) -> String {
         }
     }
     name.to_lowercase()
+}
+
+#[cfg(test)]
+mod deployment_environment_tests {
+    use super::{resolve_alias, split_deployment_environment};
+
+    #[test]
+    fn a_vercel_environment_splits_into_its_kind_and_project() {
+        let (kind, project) = split_deployment_environment("Production \u{2013} opg-shop");
+        assert_eq!((kind, project), ("Production", "opg-shop"));
+        assert_eq!(resolve_alias(kind), "production");
+
+        // The project part may hold an alias word; only the kind decides.
+        let (kind, _) = split_deployment_environment("Preview \u{2013} live-chat");
+        assert_eq!(resolve_alias(kind), "preview");
+
+        assert_eq!(
+            split_deployment_environment("staging"),
+            ("staging", "staging")
+        );
+    }
 }
