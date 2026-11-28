@@ -113,6 +113,12 @@ impl Sandbox {
         self.git_at(&["merge", "-q", "--no-ff", "-m", &subject, branch], when);
     }
 
+    /// Merges a branch locally, with the subject git writes itself.
+    pub fn merge_branch(&self, branch: &str, when: &str) {
+        let subject = format!("Merge branch '{branch}'");
+        self.git_at(&["merge", "-q", "--no-ff", "-m", &subject, branch], when);
+    }
+
     pub fn head(&self) -> String {
         self.run_git(&["rev-parse", "HEAD"]).trim().to_string()
     }
@@ -287,6 +293,15 @@ impl StubGitHub {
         self
     }
 
+    /// Answers which pull requests a commit belongs to, as a JSON list.
+    pub fn commit_pull_requests(mut self, sha: &str, documents: &[String]) -> Self {
+        self.answers.insert(
+            format!("commit-pulls:{sha}"),
+            format!("[{}]", documents.join(",")),
+        );
+        self
+    }
+
     /// Answers `key` with a body that is not JSON, as a response cut short would.
     pub fn garbled(mut self, key: &str) -> Self {
         self.answers
@@ -315,6 +330,7 @@ impl StubGitHub {
                 format!("statuses:{deployment_id}")
             }
             Route::PullRequest { number } => format!("pr:{number}"),
+            Route::CommitPullRequests { sha } => format!("commit-pulls:{sha}"),
             Route::LatestRelease => "latest-release".to_string(),
         }
     }

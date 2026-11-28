@@ -37,6 +37,7 @@ impl FileTransport {
                 format!("statuses-{deployment_id}.json")
             }
             Route::PullRequest { number } => format!("pr-{number}.json"),
+            Route::CommitPullRequests { sha } => format!("commit-pulls-{sha}.json"),
             Route::LatestRelease => "latest-release.json".to_string(),
         }
     }

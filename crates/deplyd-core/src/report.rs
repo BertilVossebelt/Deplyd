@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::cache::Cache;
+use crate::cache::{Cache, MergedBy};
 use crate::gateway::git::Verb;
 use crate::github::{GitHub, PullRequest};
 use crate::repo::Repo;
@@ -242,7 +242,13 @@ impl Status {
         };
         let mut merged = Vec::new();
         for target in targets {
-            merged.extend(merged_pull_requests(repo, &target.sha, since, cache));
+            merged.extend(merged_pull_requests(
+                repo,
+                &target.sha,
+                since,
+                github,
+                cache,
+            ));
         }
         find_missing_branches(&mut merged, sync_branches, github, cache);
         cache.save();
@@ -334,7 +340,7 @@ fn group_range(
     let Some(since) = oldest(&entries) else {
         return entries;
     };
-    let mut merged = merged_pull_requests(repo, range, since, cache);
+    let mut merged = merged_pull_requests(repo, range, since, github, cache);
     find_missing_branches(&mut merged, sync_branches, github, cache);
     cache.save();
     group_by_pull_request(entries, merged, sync_branches)
@@ -349,13 +355,21 @@ fn oldest(entries: &[Entry]) -> Option<i64> {
     entries.iter().map(|entry| entry.when).min()
 }
 
-/// Pull requests merged with a merge commit since a moment, found by the subject
-/// GitHub writes: "Merge pull request #412 from acme/feature", or the pull request
-/// title when the repository is set to use that: "Add export (#412)".
+/// A merge commit whose subject names no pull request.
+struct UnnamedMerge {
+    full: String,
+    sha: String,
+    when: i64,
+}
+
+/// Pull requests merged with a merge commit since a moment. Found by the subject
+/// GitHub writes, "Merge pull request #412 from acme/feature" or "Add export (#412)",
+/// and by asking GitHub about a merge whose subject names no pull request.
 fn merged_pull_requests(
     repo: &Repo,
     revision: &str,
     since: i64,
+    github: &GitHub,
     cache: &mut Cache,
 ) -> Vec<MergedPullRequest> {
     // A merge is made after the commits it brings in, so older ones bring in
@@ -376,6 +390,7 @@ fn merged_pull_requests(
     };
 
     let mut found = Vec::new();
+    let mut unnamed = Vec::new();
     for record in output.stdout.split('\x1e') {
         let mut parts = record.trim().splitn(5, '\t');
         let (Some(full), Some(sha), Some(when), Some(subject)) =
@@ -396,6 +411,11 @@ fn merged_pull_requests(
         } else {
             let (_, title, number) = format_entry(sha, subject);
             let Some(number) = number else {
+                unnamed.push(UnnamedMerge {
+                    full: full.to_string(),
+                    sha: sha.to_string(),
+                    when: when.parse().unwrap_or_default(),
+                });
                 continue;
             };
             let branch = cache.branch_for_pull_request(number).unwrap_or_default();
@@ -409,6 +429,54 @@ fn merged_pull_requests(
             sha: sha.to_string(),
             when: when.parse().unwrap_or_default(),
             commits: commits_in_merge(repo, full, cache),
+        });
+    }
+
+    found.extend(find_unnamed_merges(repo, unnamed, github, cache));
+    found
+}
+
+/// Asks GitHub which pull request each unnamed merge merged. An answer is kept,
+/// none included, so each merge is asked about once.
+fn find_unnamed_merges(
+    repo: &Repo,
+    unnamed: Vec<UnnamedMerge>,
+    github: &GitHub,
+    cache: &mut Cache,
+) -> Vec<MergedPullRequest> {
+    let unknown: Vec<String> = unnamed
+        .iter()
+        .filter(|merge| cache.pull_request_merged_by(&merge.full).is_none())
+        .map(|merge| merge.full.clone())
+        .collect();
+    if !unknown.is_empty() {
+        for (merge, answer) in github.pull_requests_merged_by(&unknown) {
+            let merged_by = answer.map(|pull_request| {
+                cache.remember_pull_request_branch(pull_request.number, pull_request.branch());
+                MergedBy {
+                    number: pull_request.number,
+                    title: pull_request.title,
+                }
+            });
+            cache.remember_pull_request_merged_by(&merge, merged_by);
+        }
+    }
+
+    let mut found = Vec::new();
+    for merge in unnamed {
+        let Some(Some(merged_by)) = cache.pull_request_merged_by(&merge.full) else {
+            continue;
+        };
+        let number = merged_by.number;
+        let title = merged_by.title.clone();
+        let branch = cache.branch_for_pull_request(number).unwrap_or_default();
+        found.push(MergedPullRequest {
+            number,
+            title,
+            branch: branch.to_string(),
+            sha: merge.sha,
+            when: merge.when,
+            commits: commits_in_merge(repo, &merge.full, cache),
         });
     }
     found
