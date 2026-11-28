@@ -1289,6 +1289,7 @@ fn remember(settings: &mut Settings, what: Option<&str>, value: Option<&str>) {
         "deplyd remember repo <path>".to_string(),
         "deplyd remember every 5m".to_string(),
         "deplyd remember depth 500".to_string(),
+        "deplyd remember author reset".to_string(),
     ];
 
     let Some(key) = what.map(str::to_lowercase) else {
@@ -1301,7 +1302,13 @@ fn remember(settings: &mut Settings, what: Option<&str>, value: Option<&str>) {
         );
     };
 
+    let reset = value.trim() == "reset";
     match key.as_str() {
+        "author" if reset => settings.author = None,
+        "environment" if reset => settings.environment = None,
+        "every" if reset => settings.watch_every = None,
+        "depth" if reset => settings.depth = None,
+        "repo" if reset => settings.repo_path = None,
         "author" => settings.author = Some(value.to_string()),
         "environment" => settings.environment = Some(value.to_string()),
         "every" => match deplyd_core::watch::parse_duration(value) {
