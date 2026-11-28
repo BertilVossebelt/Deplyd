@@ -57,7 +57,10 @@ if command -v notify-send >/dev/null 2>&1; then
   # A failure is worth interrupting for; everything else can wait its turn.
   urgency=normal
   [ "$kind" = "deploy.failed" ] && urgency=critical
-  notify-send --app-name=deplyd --urgency="$urgency" -- "$headline" "$title"
+  # The logo next to this script, if you copied it along.
+  logo="$(cd "$(dirname "$0")" && pwd)/deplyd.png"
+  [ -f "$logo" ] || logo=
+  notify-send --app-name=deplyd --icon="$logo" --urgency="$urgency" -- "$headline" "$title"
   exit 0
 fi
 
