@@ -19,7 +19,8 @@
 #   deplyd hooks test
 #
 # The changes are grouped by the scope of their conventional commit title, so
-# "fix(billing): ..." lands under Billing. Titles without one go under Misc.
+# "fix(billing): ..." lands under Billing. Titles without one go under Misc, and
+# when no title has one the changes are a plain list.
 # Deploys starting and single changes going live are left out; a channel
 # wants one message per deploy. Needs jq and curl.
 #
@@ -80,6 +81,8 @@ body=$(printf '%s' "$payload" | jq -c '
         | (if $count > 1 then ["", "*\(.label | plain)*"] else [] end)
           + (if .changes == null then ["_No earlier deploy to compare it with._"]
              elif (.changes | length) == 0 then ["_Nothing new._"]
+             # Without conventional commit titles, a plain list rather than one Misc heading.
+             elif (.changes | map(group) | unique) == ["Misc"] then [""] + (.changes | map(change))
              else .changes
                | group_by(group)
                | sort_by((.[0] | group | rank), (.[0] | group))
