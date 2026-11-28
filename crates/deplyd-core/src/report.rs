@@ -286,7 +286,39 @@ pub fn group_pending(
     let Some(range) = pending_range(repo, target) else {
         return entries;
     };
-    let merged = merged_pull_requests(repo, &range, oldest(&entries), cache);
+    group_range(entries, repo, &range, sync_branches, cache)
+}
+
+/// The changes in a target's scope that a deploy brought: in the commit it
+/// deployed and not in the one the deploy before it ran.
+pub fn deployed_since(repo: &Repo, previous: &str, target: &Target) -> Vec<Entry> {
+    let range = format!("{previous}..{}", target.sha);
+    let found = records(repo, &[&range], &target.scope, &target.label, None);
+    found.map(|found| merge_records(&found)).unwrap_or_default()
+}
+
+/// The deployed list with the commits of each pull request merged with a merge
+/// commit turned into one row for that pull request.
+pub fn group_deployed(
+    entries: Vec<Entry>,
+    repo: &Repo,
+    previous: &str,
+    target: &Target,
+    sync_branches: &[String],
+    cache: &mut Cache,
+) -> Vec<Entry> {
+    let range = format!("{previous}..{}", target.sha);
+    group_range(entries, repo, &range, sync_branches, cache)
+}
+
+fn group_range(
+    entries: Vec<Entry>,
+    repo: &Repo,
+    range: &str,
+    sync_branches: &[String],
+    cache: &mut Cache,
+) -> Vec<Entry> {
+    let merged = merged_pull_requests(repo, range, oldest(&entries), cache);
     cache.save();
     group_by_pull_request(entries, merged, sync_branches)
 }

@@ -242,6 +242,12 @@ pub enum Change {
         /// A sha, branch, tag or HEAD
         reference: Option<String>,
     },
+
+    /// What one deploy run brought, per target. Not for watch
+    Run {
+        /// The run ID, or the run's URL
+        id: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand, Clone)]
@@ -433,6 +439,7 @@ impl Command {
                 None => "status",
                 Some(Change::Pr { .. }) => "status pr",
                 Some(Change::Commit { .. }) => "status commit",
+                Some(Change::Run { .. }) => "status run",
             },
             Command::Watch { action, .. } => match action {
                 None => "watch",
@@ -483,6 +490,22 @@ pub fn read_pull_request_number(value: Option<&String>) -> Result<u32, String> {
     match digits.parse::<u32>() {
         Ok(number) if number > 0 => Ok(number),
         _ => Err(format!("Not a pull request number: {text}")),
+    }
+}
+
+/// The run ID, typed alone or inside the run's URL: `.../actions/runs/12345678901`.
+pub fn read_run_id(value: Option<&String>) -> Result<u64, String> {
+    let Some(text) = value.map(|v| v.trim()).filter(|text| !text.is_empty()) else {
+        return Err("Which run?".into());
+    };
+
+    let id = match text.split_once("/actions/runs/") {
+        Some((_, rest)) => rest.split(['/', '?', '#']).next().unwrap_or_default(),
+        None => text,
+    };
+    match id.parse::<u64>() {
+        Ok(id) if id > 0 => Ok(id),
+        _ => Err(format!("Not a run ID: {text}")),
     }
 }
 
@@ -560,6 +583,18 @@ mod tests {
     fn a_pull_request_number_may_be_pasted_with_its_hash() {
         assert_eq!(read_pull_request_number(Some(&"412".to_string())), Ok(412));
         assert_eq!(read_pull_request_number(Some(&"#412".to_string())), Ok(412));
+    }
+
+    #[test]
+    fn a_run_id_may_be_pasted_as_its_url() {
+        let url = "https://github.com/acme/widgets/actions/runs/12345678901/job/987?pr=1";
+        assert_eq!(
+            read_run_id(Some(&"12345678901".to_string())),
+            Ok(12345678901)
+        );
+        assert_eq!(read_run_id(Some(&url.to_string())), Ok(12345678901));
+        assert!(read_run_id(Some(&"#204".to_string())).is_err());
+        assert!(read_run_id(Some(&" ".to_string())).is_err());
     }
 
     #[test]

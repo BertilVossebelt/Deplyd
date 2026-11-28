@@ -247,6 +247,26 @@ pub struct StatusJson {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RunJson {
+    pub run_id: u64,
+    pub environment: String,
+    pub targets: Vec<RunTargetJson>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTargetJson {
+    pub label: String,
+    pub commit: String,
+    /// null when the deploy before it is not among the recent runs.
+    pub previous_commit: Option<String>,
+    pub previous_run_id: Option<u64>,
+    /// null when there is no previous commit to compare against.
+    pub changes: Option<Vec<ChangeReport>>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PullRequestJson {
     pub change: PullRequestReport,
     pub targets: Vec<TargetReport>,
