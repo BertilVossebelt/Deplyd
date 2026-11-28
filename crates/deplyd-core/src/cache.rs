@@ -30,6 +30,9 @@ struct Document {
     /// Merged pull request number -> the branch it was opened from.
     #[serde(default)]
     pull_request_branches: BTreeMap<String, String>,
+    /// Merge commit -> the full shas of the commits it brought in.
+    #[serde(default)]
+    merge_commits: BTreeMap<String, Vec<String>>,
     /// Insertion order, oldest first, for pruning.
     #[serde(default)]
     order: Vec<String>,
@@ -133,6 +136,28 @@ impl Cache {
         self.dirty = true;
     }
 
+    pub fn commits_for_merge(&self, merge: &str) -> Option<&[String]> {
+        self.document
+            .merge_commits
+            .get(&merge_key(merge))
+            .map(Vec::as_slice)
+    }
+
+    pub fn remember_merge_commits(&mut self, merge: &str, commits: &[String]) {
+        if self.path.as_os_str().is_empty() || commits.is_empty() {
+            return;
+        }
+        let key = merge_key(merge);
+        if self.document.merge_commits.contains_key(&key) {
+            return;
+        }
+        self.document
+            .merge_commits
+            .insert(key.clone(), commits.to_vec());
+        self.document.order.push(key);
+        self.dirty = true;
+    }
+
     pub fn save(&mut self) {
         if !self.dirty || self.path.as_os_str().is_empty() {
             return;
@@ -154,6 +179,7 @@ impl Cache {
             let oldest = self.document.order.remove(0);
             self.document.shas.remove(&oldest);
             self.document.pull_request_branches.remove(&oldest);
+            self.document.merge_commits.remove(&oldest);
         }
     }
 
@@ -169,6 +195,10 @@ impl Cache {
 /// Apart from the job ids in `order`, which are bare numbers too.
 fn pull_request_key(number: u32) -> String {
     format!("pr#{number}")
+}
+
+fn merge_key(merge: &str) -> String {
+    format!("merge#{merge}")
 }
 
 #[cfg(test)]

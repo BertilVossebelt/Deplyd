@@ -455,6 +455,12 @@ impl Context {
             .map_or(&[], |overrides| overrides.sync_branches.as_slice())
     }
 
+    pub fn group_merged_commits(&self) -> bool {
+        self.overrides
+            .as_ref()
+            .is_some_and(|overrides| overrides.group_merged_commits)
+    }
+
     /// "production " or "", for sentences that read the same either way.
     pub fn environment_phrase(&self) -> String {
         if self.environment.is_empty() {

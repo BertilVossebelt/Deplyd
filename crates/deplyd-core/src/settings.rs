@@ -95,6 +95,9 @@ pub struct Override {
     /// A pull request from one of them is left out of the change lists. Written
     /// even when empty, so `config init` shows that the key exists.
     pub sync_branches: Vec<String>,
+    /// Shows a pull request merged with a merge commit as one row, instead of a row
+    /// per commit in it. Written even when off, so `config init` shows it.
+    pub group_merged_commits: bool,
 }
 
 impl Override {

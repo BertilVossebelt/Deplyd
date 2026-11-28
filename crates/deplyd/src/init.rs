@@ -54,6 +54,7 @@ pub fn draft(context: &Context) -> Override {
         target_jobs: context.target_jobs.clone(),
         scopes,
         sync_branches: context.sync_branches().to_vec(),
+        group_merged_commits: context.group_merged_commits(),
     }
 }
 
@@ -128,6 +129,9 @@ pub fn run(context: &Context, repo: &Repo, force: bool) {
     println!("{DIM}  ignoreJobs    substrings that keep a job from being a target{DIM:#}");
     println!(
         "{DIM}  syncBranches  branches whose pull requests are left out, empty means off{DIM:#}"
+    );
+    println!(
+        "{DIM}  groupMergedCommits  true shows a merge-committed pull request as one row{DIM:#}"
     );
     println!();
 
