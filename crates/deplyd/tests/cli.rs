@@ -36,7 +36,11 @@ const CASES: &[Case] = &[
         fixture: "conventional",
         name: "scope and log parsing for a branch-input workflow",
         args: &["config", "-E", "prod"],
-        expect: &["Selected       production", "services/api", "the run log"],
+        expect: &[
+            "Environment       production",
+            "services/api",
+            "the run log",
+        ],
         reject: &[],
     },
     Case {
@@ -44,7 +48,7 @@ const CASES: &[Case] = &[
         name: "the run's own ref when nothing overrides the checkout",
         args: &["config", "-E", "stag"],
         expect: &[
-            "Selected       staging",
+            "Environment       staging",
             "services/web",
             "the run's own ref",
         ],
@@ -80,21 +84,25 @@ const CASES: &[Case] = &[
         fixture: "external-reusable",
         name: "a job calling a workflow in another repo needs the log read",
         args: &["config"],
-        expect: &["Selected       production", "the run log"],
+        expect: &["Environment       production", "the run log"],
         reject: &[],
     },
     Case {
         fixture: "matrix",
         name: "a matrix workflow keeps its environment and scope",
         args: &["config"],
-        expect: &["Selected       production", "services", "the run's own ref"],
+        expect: &[
+            "Environment       production",
+            "services",
+            "the run's own ref",
+        ],
         reject: &[],
     },
     Case {
         fixture: "composite-checkout",
         name: "a composite action checkout uses the run ref",
         args: &["config"],
-        expect: &["Selected       production", "the run's own ref"],
+        expect: &["Environment       production", "the run's own ref"],
         reject: &[],
     },
     Case {
@@ -109,8 +117,8 @@ const CASES: &[Case] = &[
         name: "scopes can be set by hand when there is no working-directory",
         args: &["config"],
         expect: &[
-            "Scope override API = services/api",
-            "Scope override WEB = services/web",
+            "  API             services/api",
+            "  WEB             services/web",
         ],
         reject: &[],
     },
@@ -146,10 +154,7 @@ const CASES: &[Case] = &[
         fixture: "unclaimed-deploy",
         name: "a deploy workflow no environment claims is still listed",
         args: &["config"],
-        expect: &[
-            "Unclaimed      1 deploy workflow(s)",
-            "               deploy.yml",
-        ],
+        expect: &["Unclaimed         deploy.yml"],
         reject: &[],
     },
     Case {
@@ -170,7 +175,7 @@ const CASES: &[Case] = &[
         fixture: "prefix-env",
         name: "an exact environment name beats a longer one sharing its prefix",
         args: &["config", "-E", "canary"],
-        expect: &["Selected       canary"],
+        expect: &["Environment       canary"],
         reject: &["Ambiguous"],
     },
 ];
