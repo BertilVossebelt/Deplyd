@@ -68,7 +68,8 @@ body=$(printf '%s' "$payload" | jq -c '
     | "\(link(.url; .id | sub("^PR "; ""))) \($title | plain) by \(.author | plain)"
     | if $reverted then "- ~\(.)~ (reverted)" else "- \(.)" end;
 
-  ((.url // "") | capture("github\\.com/[^/]+/(?<repo>[^/]+)/")?.repo // "") as $repo
+  # A deployment outside Actions links elsewhere, Vercel for one, so it goes by its target.
+  (((.url // "") | capture("github\\.com/[^/]+/(?<repo>[^/]+)/")?.repo) // .label // "") as $repo
   | ([$repo, (.environment // "")] | map(select(. != "")) | join(" ")) as $where
   | (if .kind == "deploy.succeeded" then ":white_check_mark:" else ":x:" end) as $icon
   | (if (.actor // "") != "" then " by \(.actor)" else "" end) as $by

@@ -101,6 +101,10 @@ pub struct Override {
     /// Endpoints where a server says which commit it runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub verify: Vec<VersionCheck>,
+    /// GitHub Deployment environments that deploy outside Actions, like Vercel's
+    /// "Production – opg-shop". Their deployments count as deploys too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deployments: Vec<String>,
 }
 
 /// One endpoint to ask. Without `environment` or `target` it applies to all of them.

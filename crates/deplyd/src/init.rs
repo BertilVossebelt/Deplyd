@@ -56,6 +56,7 @@ pub fn draft(context: &Context) -> Override {
         sync_branches: context.sync_branches().to_vec(),
         group_merged_commits: context.group_merged_commits(),
         verify: context.version_checks().to_vec(),
+        deployments: context.deployment_environments.clone(),
     }
 }
 

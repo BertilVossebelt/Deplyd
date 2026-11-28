@@ -54,8 +54,9 @@ function Format-Link([string]$url, [string]$text) {
     return "<$url|$(Format-Plain $text)>"
 }
 
-# The repository's name, from the run's address.
-$repo = ''
+# The repository's name, from the run's address. A deployment outside Actions
+# links elsewhere, Vercel for one, so it goes by its target instead.
+$repo = $event.label
 if ($event.url -match 'github\.com/[^/]+/([^/]+)/') { $repo = $Matches[1] }
 $where = (@($repo, $event.environment) | Where-Object { $_ }) -join ' '
 
