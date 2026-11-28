@@ -343,6 +343,61 @@ fn entry_rows(
     }
 }
 
+/// The recent deploy runs, newest first, with the ID that `status run` takes.
+pub fn runs(context: &Context, runs: &[deplyd_core::github::Run], repo: &deplyd_core::repo::Repo) {
+    let mark = term::glyphs();
+
+    println!();
+    if runs.is_empty() {
+        println!(
+            "{ACCENT}No {}deploy runs found.{ACCENT:#}",
+            context.environment_phrase()
+        );
+        println!();
+        return;
+    }
+    println!(
+        "{DIM}Recent {}deploy runs, newest first{DIM:#}",
+        context.environment_phrase()
+    );
+    println!();
+
+    let titles: Vec<String> = runs
+        .iter()
+        .map(|run| format!("{} #{}", run.name, run.run_number))
+        .collect();
+    let title_width = titles.iter().map(String::len).max().unwrap_or(0);
+    let id_width = runs
+        .iter()
+        .map(|run| run.id.to_string().len())
+        .max()
+        .unwrap_or(0);
+
+    for (run, title) in runs.iter().zip(&titles) {
+        let (glyph, style) = if run.succeeded() {
+            (mark.ok, OK)
+        } else if run.completed() {
+            (mark.bad, BAD)
+        } else {
+            (mark.warn, WARN)
+        };
+        let id = run.id.to_string();
+        let linked = term::link(&id, &run.html_url);
+        let padding = " ".repeat(id_width - id.len());
+        let when = deplyd_core::when::local_minute(&run.created_at).unwrap_or_default();
+        let (short, _, subject) = commit_parts(repo, &run.head_sha);
+        let used = 2 + id_width + 2 + DATE_WIDTH + 2 + 1 + 2 + title_width + 2 + short.len() + 2;
+        println!(
+            "  {linked}{padding}  {DIM}{when:<DATE_WIDTH$}{DIM:#}  {style}{glyph}{style:#}  {title:<title_width$}  {DIM}{short}  {}{DIM:#}",
+            term::fit(&subject, used)
+        );
+    }
+
+    println!();
+    println!("{DIM}deplyd status run <id> shows what a run brought.{DIM:#}");
+    println!();
+}
+
 /// What one run deployed to each target, and the changes it brought since the
 /// deploy before it.
 pub fn run(

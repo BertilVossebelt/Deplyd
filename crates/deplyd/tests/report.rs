@@ -371,6 +371,18 @@ fn a_run_that_is_not_among_the_recent_ones_is_refused_clearly() {
 }
 
 #[test]
+fn recent_runs_are_listed_newest_first() {
+    let world = deployed_twice();
+    let (output, code) = world.sandbox.deplyd_stubbed(&["list", "runs"]);
+
+    let newer = output.find("501").expect(&output);
+    let older = output.find("500").expect(&output);
+    assert!(newer < older, "got:\n{output}");
+    assert!(output.contains("status run <id>"), "got:\n{output}");
+    assert_eq!(code, 0);
+}
+
+#[test]
 fn paging_past_the_end_says_so_rather_than_counting_backwards() {
     let world = deployed(&[]);
     let (output, _) =

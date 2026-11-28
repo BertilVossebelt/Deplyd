@@ -162,14 +162,14 @@ pub enum Command {
         options: ReportOptions,
     },
 
-    /// Values that the -E and -A filters accept
+    /// Values that the -E and -A filters accept, and recent deploy runs
     #[command(infer_subcommands = true, arg_required_else_help = false)]
     List {
         #[command(subcommand)]
         what: ListWhat,
 
         #[command(flatten)]
-        repo: RepoOption,
+        filters: FilterOptions,
     },
 
     /// What detection concluded about this repo
@@ -345,6 +345,9 @@ pub enum ListWhat {
     /// Environments that -E accepts
     Environments,
 
+    /// Recent deploy runs, with the ID that `status run` takes
+    Runs,
+
     /// What is watching in the background
     Watchers,
 
@@ -425,7 +428,8 @@ impl Command {
                 force: matches!(action, Some(ConfigAction::Init { force: true })),
                 ..Options::from_filters(filters)
             },
-            Command::List { repo, .. } | Command::Complete { repo, .. } => Options {
+            Command::List { filters, .. } => Options::from_filters(filters),
+            Command::Complete { repo, .. } => Options {
                 repo_path: repo.repo_path.clone(),
                 ..Options::default()
             },
@@ -454,6 +458,7 @@ impl Command {
             Command::List { what, .. } => match what {
                 ListWhat::Authors => "list authors",
                 ListWhat::Environments => "list environments",
+                ListWhat::Runs => "list runs",
                 ListWhat::Watchers => "list watchers",
                 ListWhat::Hooks => "list hooks",
             },
