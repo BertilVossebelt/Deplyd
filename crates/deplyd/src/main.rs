@@ -1198,24 +1198,27 @@ fn watch_loop(
         // A look that could not read is neither news nor a baseline.
         if look_was_whole(github) {
             if let Some(before) = &previous {
+                // Read every look, so hooks added or removed since the watcher
+                // started count too.
+                let hooks = Settings::load().hooks;
                 for mut event in
                     deplyd_core::watch::changes(before, &snapshot, &context.environment)
                 {
-                    let wanted = options.json || !context.settings.hooks.is_empty();
+                    let wanted = options.json || !hooks.is_empty();
                     if wanted && event.kind == deplyd_core::watch::Kind::DeploySucceeded {
                         event.targets =
-                            what_run_brought(context, repo, github, cache, web, &runs, &event.id);
+                            what_run_brought(context, repo, github, cache, web, &runs, &event);
                     }
                     render::watch_event(&event, options.json, web);
 
                     // After the event is printed, so what deplyd saw is on
                     // screen whatever the hooks do with it. A hook that fails is
                     // a notification, not a step the deploy depends on.
-                    if !context.settings.hooks.is_empty() {
+                    if !hooks.is_empty() {
                         let payload = serde_json::to_string(&event).unwrap_or_default();
                         let mut failed = Vec::new();
 
-                        for path in &context.settings.hooks {
+                        for path in &hooks {
                             let (path, outcome) = run_one_hook(path, &payload);
                             if outcome.is_err() {
                                 failed.push((path, outcome));
@@ -1298,10 +1301,12 @@ fn what_run_brought(
     cache: &mut deplyd_core::cache::Cache,
     web: &WebBase,
     runs: &[deplyd_core::github::Run],
-    run_id: &str,
+    event: &deplyd_core::watch::Event,
 ) -> Option<Vec<verdict::RunTargetJson>> {
-    let run_id: u64 = run_id.parse().ok()?;
-    let position = runs.iter().position(|run| run.id == run_id)?;
+    let run_id: u64 = event.id.parse().ok()?;
+    let position = runs
+        .iter()
+        .position(|run| run.id == run_id && run.from_deployment == event.deployment)?;
     let (deployed, earlier, lists) =
         changes_of_run(context, repo, github, cache, runs, position, |_| {});
     // A refused look reads as nothing deployed. The next look pauses for it.
@@ -1459,7 +1464,10 @@ fn snapshot_of(
         targets
             .targets
             .iter()
-            .find(|target| target.run_id == run.id)
+            .find(|target| {
+                let from_deployment = target.sha_source == targets::ShaSource::Deployment;
+                target.run_id == run.id && from_deployment == run.from_deployment
+            })
             .map(|target| target.label.clone())
             .unwrap_or_else(|| run.workflow_file.clone())
     };
@@ -1468,8 +1476,12 @@ fn snapshot_of(
         runs: runs
             .iter()
             .map(|run| {
+                let key = deplyd_core::watch::RunKey {
+                    deployment: run.from_deployment,
+                    id: run.id,
+                };
                 (
-                    run.id,
+                    key,
                     deplyd_core::watch::RunState {
                         label: label_for(run),
                         status: run.status.clone(),

@@ -43,11 +43,19 @@ pub struct LiveChange {
     pub label: String,
 }
 
+/// A run, or a deployment made outside Actions. Their ids come from separate
+/// counters, so the id alone could name both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RunKey {
+    pub deployment: bool,
+    pub id: u64,
+}
+
 /// One look at the repository. Ordered maps, so two looks compare in the same
 /// order every time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
-    pub runs: BTreeMap<u64, RunState>,
+    pub runs: BTreeMap<RunKey, RunState>,
     pub live: BTreeMap<String, LiveChange>,
 }
 
@@ -102,6 +110,9 @@ pub struct Event {
     /// since it takes a look at the history that deciding the event does not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub targets: Option<Vec<RunTargetJson>>,
+    /// The id is a deployment's rather than a run's.
+    #[serde(skip)]
+    pub deployment: bool,
 }
 
 /// What is new in `after` that was not in `before`.
@@ -111,13 +122,13 @@ pub struct Event {
 pub fn changes(before: &Snapshot, after: &Snapshot, environment: &str) -> Vec<Event> {
     let mut events = Vec::new();
 
-    for (id, now) in &after.runs {
-        match before.runs.get(id) {
+    for (key, now) in &after.runs {
+        match before.runs.get(key) {
             // Announced by where it has got to: a poll can miss the start of
             // a short run.
-            None => events.push(run_event(*id, now, true, environment)),
+            None => events.push(run_event(*key, now, true, environment)),
             Some(was) if !was.finished() && now.finished() => {
-                events.push(run_event(*id, now, false, environment))
+                events.push(run_event(*key, now, false, environment))
             }
             Some(_) => {}
         }
@@ -136,6 +147,7 @@ pub fn changes(before: &Snapshot, after: &Snapshot, environment: &str) -> Vec<Ev
                 actor: String::new(),
                 finished_at: String::new(),
                 targets: None,
+                deployment: false,
             });
         }
     }
@@ -143,7 +155,7 @@ pub fn changes(before: &Snapshot, after: &Snapshot, environment: &str) -> Vec<Ev
     events
 }
 
-fn run_event(id: u64, state: &RunState, first_seen: bool, environment: &str) -> Event {
+fn run_event(key: RunKey, state: &RunState, first_seen: bool, environment: &str) -> Event {
     let kind = match (state.finished(), state.went_well()) {
         (false, _) => Kind::DeployStarted,
         (true, true) => Kind::DeploySucceeded,
@@ -163,7 +175,7 @@ fn run_event(id: u64, state: &RunState, first_seen: bool, environment: &str) -> 
         kind,
         environment: environment.to_string(),
         label: state.label.clone(),
-        id: id.to_string(),
+        id: key.id.to_string(),
         title,
         url: state.url.clone(),
         author: String::new(),
@@ -174,6 +186,7 @@ fn run_event(id: u64, state: &RunState, first_seen: bool, environment: &str) -> 
             String::new()
         },
         targets: None,
+        deployment: key.deployment,
     }
 }
 
@@ -264,6 +277,7 @@ pub fn sample_event_json() -> String {
             previous_run_id: Some(10234500000),
             changes: Some(changes),
         }]),
+        deployment: false,
     };
     serde_json::to_string(&event).unwrap_or_else(|_| "{}".to_string())
 }
@@ -305,7 +319,16 @@ mod tests {
 
     fn snapshot(runs: &[(u64, RunState)], live: &[(&str, &str)]) -> Snapshot {
         Snapshot {
-            runs: runs.iter().cloned().collect(),
+            runs: runs
+                .iter()
+                .map(|(id, run)| {
+                    let key = RunKey {
+                        deployment: false,
+                        id: *id,
+                    };
+                    (key, run.clone())
+                })
+                .collect(),
             live: live
                 .iter()
                 .map(|(sha, id)| {
@@ -409,6 +432,30 @@ mod tests {
         assert_eq!(events[0].id, "PR #2");
         assert_eq!(events[0].author, "Ada");
         assert_eq!(events[0].environment, "production");
+    }
+
+    #[test]
+    fn a_run_and_a_deployment_with_the_same_id_are_two_deploys() {
+        let mut after = Snapshot::default();
+        let run_key = RunKey {
+            deployment: false,
+            id: 7,
+        };
+        let deployment_key = RunKey {
+            deployment: true,
+            id: 7,
+        };
+        after
+            .runs
+            .insert(run_key, run("completed", Some("success")));
+        after
+            .runs
+            .insert(deployment_key, run("completed", Some("success")));
+
+        let events = changes(&Snapshot::default(), &after, "production");
+        assert_eq!(events.len(), 2, "neither hides the other");
+        assert!(events.iter().any(|event| event.deployment));
+        assert!(events.iter().any(|event| !event.deployment));
     }
 
     #[test]

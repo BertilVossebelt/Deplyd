@@ -28,8 +28,9 @@ tells you before a watcher does.
 ## Slack
 
 One message per finished deploy, with what it brought, grouped by the scope of
-each conventional commit title. Titles without a scope go under Misc. Deploys
-starting and single changes going live are left out.
+each conventional commit title. Titles without a scope go under Misc. If no title
+has a scope, the changes are a plain list. Deploys starting and single changes
+going live are left out.
 
 ### A Slack app
 
