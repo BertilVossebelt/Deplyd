@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
+use crate::verdict::{ChangeReport, RunTargetJson};
+
 /// A deploy run, as far as the last look could tell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunState {
@@ -16,6 +18,9 @@ pub struct RunState {
     /// Only once completed: success, failure, cancelled, and the rest.
     pub conclusion: Option<String>,
     pub url: String,
+    /// Who started it, as GitHub names them.
+    pub actor: String,
+    pub updated_at: String,
 }
 
 impl RunState {
@@ -87,6 +92,16 @@ pub struct Event {
     /// Empty for a deploy, which is nobody's in particular.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub author: String,
+    /// Who started a deploy run on GitHub. Empty for a change.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub actor: String,
+    /// When a deploy finished. Empty while it runs, and for a change.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub finished_at: String,
+    /// What a successful deploy brought, per target. The watcher fills it in,
+    /// since it takes a look at the history that deciding the event does not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub targets: Option<Vec<RunTargetJson>>,
 }
 
 /// What is new in `after` that was not in `before`.
@@ -118,6 +133,9 @@ pub fn changes(before: &Snapshot, after: &Snapshot, environment: &str) -> Vec<Ev
                 title: change.title.clone(),
                 url: String::new(),
                 author: change.author.clone(),
+                actor: String::new(),
+                finished_at: String::new(),
+                targets: None,
             });
         }
     }
@@ -149,6 +167,13 @@ fn run_event(id: u64, state: &RunState, first_seen: bool, environment: &str) -> 
         title,
         url: state.url.clone(),
         author: String::new(),
+        actor: state.actor.clone(),
+        finished_at: if state.finished() {
+            state.updated_at.clone()
+        } else {
+            String::new()
+        },
+        targets: None,
     }
 }
 
@@ -175,14 +200,70 @@ pub fn is_live(snapshot: &Snapshot, sha: &str) -> bool {
 /// One made-up event, shaped exactly like a real one, for `hooks test`. Waiting
 /// for a real deploy is a poor way to learn the field is called `label`.
 pub fn sample_event_json() -> String {
+    let web = "https://github.com/acme/widgets";
+    let change = |id: &str, title: &str, author: &str, commit: &str, reverted: bool| {
+        let url = match id.strip_prefix("PR #") {
+            Some(number) => format!("{web}/pull/{number}"),
+            None => format!("{web}/commit/{commit}"),
+        };
+        ChangeReport {
+            label: "API".to_string(),
+            author: author.to_string(),
+            id: id.to_string(),
+            title: title.to_string(),
+            commit: commit.to_string(),
+            url,
+            reverted,
+        }
+    };
+    let changes = vec![
+        change(
+            "PR #412",
+            "feat(billing): add invoice export endpoint (#412) ACME-101",
+            "Ada Lovelace",
+            "4f2a9c1",
+            false,
+        ),
+        change(
+            "PR #415",
+            "fix(billing): round totals per line (#415)",
+            "Grace Hopper",
+            "8d01e7b",
+            true,
+        ),
+        change(
+            "PR #418",
+            "chore(deps): update dependency serde to 1.0.228 (#418)",
+            "renovate[bot]",
+            "c3b5a90",
+            false,
+        ),
+        change(
+            "1e9f0aa",
+            "Fix a typo in the error page",
+            "Alan Turing",
+            "1e9f0aa",
+            false,
+        ),
+    ];
+
     let event = Event {
         kind: Kind::DeploySucceeded,
         environment: "production".to_string(),
         label: "API".to_string(),
         id: "10234567890".to_string(),
-        title: "feat(billing): add invoice export endpoint".to_string(),
-        url: "https://github.com/acme/widgets/actions/runs/10234567890".to_string(),
-        author: "Ada Lovelace".to_string(),
+        title: "deploy succeeded".to_string(),
+        url: format!("{web}/actions/runs/10234567890"),
+        author: String::new(),
+        actor: "ada".to_string(),
+        finished_at: "2026-11-28T14:03:00Z".to_string(),
+        targets: Some(vec![RunTargetJson {
+            label: "API".to_string(),
+            commit: "4f2a9c1e0b7d".to_string(),
+            previous_commit: Some("77c0d2a91f3e".to_string()),
+            previous_run_id: Some(10234500000),
+            changes: Some(changes),
+        }]),
     };
     serde_json::to_string(&event).unwrap_or_else(|_| "{}".to_string())
 }
@@ -206,6 +287,9 @@ mod tests {
         }
         assert!(sample_event_json().contains("\"kind\":\"deploy.succeeded\""));
         assert!(sample_event_json().contains("\"environment\":\"production\""));
+        // So `hooks test` shows a hook what a real deploy brings.
+        assert!(sample_event_json().contains("\"targets\":[{"));
+        assert!(sample_event_json().contains("\"reverted\":true"));
     }
 
     fn run(status: &str, conclusion: Option<&str>) -> RunState {
@@ -214,6 +298,8 @@ mod tests {
             status: status.into(),
             conclusion: conclusion.map(str::to_string),
             url: "https://example.test/run".into(),
+            actor: "ada".into(),
+            updated_at: "2026-11-28T14:03:00Z".into(),
         }
     }
 
@@ -277,6 +363,7 @@ mod tests {
         let events = changes(&before, &after, "production");
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, Kind::DeployStarted);
+        assert!(events[0].finished_at.is_empty(), "it has not finished");
     }
 
     #[test]
@@ -287,6 +374,8 @@ mod tests {
         let events = changes(&before, &after, "production");
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].kind, Kind::DeploySucceeded);
+        assert_eq!(events[0].actor, "ada");
+        assert_eq!(events[0].finished_at, "2026-11-28T14:03:00Z");
         // Asked again with nothing new, it stays quiet.
         assert!(changes(&after, &after, "production").is_empty());
     }

@@ -209,6 +209,9 @@ deplyd hooks remove ./notify.sh
 | `title`       | the run's or the change's title                                        |
 | `url`         | where to go and look                                                   |
 | `author`      | who wrote the change, absent for a deploy                              |
+| `actor`       | who started the deploy run, absent for a change                        |
+| `finishedAt`  | when the deploy finished, absent while it runs and for a change        |
+| `targets`     | `deploy.succeeded` only: what it brought, shaped as `status run --json` |
 
 There are working examples in [example-hooks/](example-hooks/): a desktop
 notification for Windows, macOS and Linux, each landing in the notification

@@ -483,6 +483,7 @@ fn main() -> ExitCode {
                             id: entry.id.clone(),
                             title: entry.title.clone(),
                             commit: entry.sha.clone(),
+                            url: change_url(&web, entry),
                             reverted: deplyd_core::history::was_reverted(
                                 &entry.sha,
                                 &report.reverted,
@@ -840,18 +841,12 @@ fn report_run(
         render::stop(&message, &[]);
     }
 
-    // The run itself, then the runs before it for what each target ran until then.
+    if matches!(repo.fetch_once(), Ok(true)) {
+        output.note("  fetching: so the commits in the run are here...");
+    }
     let note = |line: &str| output.note(line);
-    let deployed = targets::build(
-        context,
-        repo,
-        github,
-        std::slice::from_ref(run),
-        cache,
-        note,
-    );
-    let earlier = targets::build(context, repo, github, &runs[position + 1..], cache, note);
-    cache.save();
+    let (deployed, earlier, lists) =
+        changes_of_run(context, repo, github, cache, &runs, position, note);
     if let Some(wait) = github.rate_limited() {
         stop_for_spent_allowance(wait);
     }
@@ -860,9 +855,48 @@ fn report_run(
         render::stop(&message, &["deplyd config shows which jobs count.".into()]);
     }
 
-    if matches!(repo.fetch_once(), Ok(true)) {
-        output.note("  fetching: so the commits in the run are here...");
+    if !output.json {
+        render::run(context, run, &deployed, &earlier, &lists, repo, web);
+        return ExitCode::SUCCESS;
     }
+
+    let targets_json = run_targets_json(repo, web, &deployed, &earlier, &lists);
+    print_json(&verdict::RunJson {
+        run_id,
+        environment: context.environment.clone(),
+        targets: targets_json,
+    });
+    ExitCode::SUCCESS
+}
+
+/// What one run brought to each target it deployed: the changes since that
+/// target's deploy before it. A list is None where there is no deploy before it
+/// among `runs`.
+fn changes_of_run(
+    context: &Context,
+    repo: &Repo,
+    github: &GitHub,
+    cache: &mut deplyd_core::cache::Cache,
+    runs: &[deplyd_core::github::Run],
+    position: usize,
+    note: impl Fn(&str),
+) -> (
+    TargetSet,
+    TargetSet,
+    Vec<Option<Vec<deplyd_core::report::Entry>>>,
+) {
+    // The run itself, then the runs before it for what each target ran until then.
+    let run = &runs[position];
+    let deployed = targets::build(
+        context,
+        repo,
+        github,
+        std::slice::from_ref(run),
+        cache,
+        &note,
+    );
+    let earlier = targets::build(context, repo, github, &runs[position + 1..], cache, &note);
+    cache.save();
 
     let sync_branches = context.sync_branches();
     let mut lists: Vec<Option<Vec<deplyd_core::report::Entry>>> = Vec::new();
@@ -886,14 +920,19 @@ fn report_run(
             deplyd_core::report::hide_sync_pull_requests(entries, sync_branches, github, cache);
         lists.push(Some(entries));
     }
+    (deployed, earlier, lists)
+}
 
-    if !output.json {
-        render::run(context, run, &deployed, &earlier, &lists, repo, web);
-        return ExitCode::SUCCESS;
-    }
-
+/// Turns what a run brought into the shape `status run --json` and hooks share.
+fn run_targets_json(
+    repo: &Repo,
+    web: &WebBase,
+    deployed: &TargetSet,
+    earlier: &TargetSet,
+    lists: &[Option<Vec<deplyd_core::report::Entry>>],
+) -> Vec<verdict::RunTargetJson> {
     let mut targets_json = Vec::new();
-    for (target, list) in deployed.targets.iter().zip(&lists) {
+    for (target, list) in deployed.targets.iter().zip(lists) {
         let previous = earlier.get(&target.label);
         let reverted = deplyd_core::history::reverted_commits(repo, &target.sha);
         let changes = list.as_ref().map(|entries| {
@@ -905,6 +944,7 @@ fn report_run(
                     id: entry.id.clone(),
                     title: entry.title.clone(),
                     commit: entry.sha.clone(),
+                    url: change_url(web, entry),
                     reverted: deplyd_core::history::was_reverted(&entry.sha, &reverted),
                 })
                 .collect()
@@ -917,12 +957,15 @@ fn report_run(
             changes,
         });
     }
-    print_json(&verdict::RunJson {
-        run_id,
-        environment: context.environment.clone(),
-        targets: targets_json,
-    });
-    ExitCode::SUCCESS
+    targets_json
+}
+
+/// The pull request a change came in with, or its commit when there is none.
+fn change_url(web: &WebBase, entry: &deplyd_core::report::Entry) -> String {
+    match entry.pull_request {
+        Some(number) => web.pull_request(number),
+        None => web.commit(&entry.sha),
+    }
 }
 
 /// Looking oftener than this spends an hourly allowance fast for very little:
@@ -1072,7 +1115,14 @@ fn watch_loop(
         // A look that could not read is neither news nor a baseline.
         if look_was_whole(github) {
             if let Some(before) = &previous {
-                for event in deplyd_core::watch::changes(before, &snapshot, &context.environment) {
+                for mut event in
+                    deplyd_core::watch::changes(before, &snapshot, &context.environment)
+                {
+                    let wanted = options.json || !context.settings.hooks.is_empty();
+                    if wanted && event.kind == deplyd_core::watch::Kind::DeploySucceeded {
+                        event.targets =
+                            what_run_brought(context, repo, github, cache, web, &runs, &event.id);
+                    }
                     render::watch_event(&event, options.json, web);
 
                     // After the event is printed, so what deplyd saw is on
@@ -1154,6 +1204,28 @@ fn watch_loop(
         deplyd_core::version::ask_servers(context, probe, &mut targets);
         cache.save();
     }
+}
+
+/// What a run the watcher saw succeed brought, for its event. None when it cannot
+/// be told whole: the allowance ran out, or the run deployed no known target.
+fn what_run_brought(
+    context: &Context,
+    repo: &Repo,
+    github: &GitHub,
+    cache: &mut deplyd_core::cache::Cache,
+    web: &WebBase,
+    runs: &[deplyd_core::github::Run],
+    run_id: &str,
+) -> Option<Vec<verdict::RunTargetJson>> {
+    let run_id: u64 = run_id.parse().ok()?;
+    let position = runs.iter().position(|run| run.id == run_id)?;
+    let (deployed, earlier, lists) =
+        changes_of_run(context, repo, github, cache, runs, position, |_| {});
+    // A refused look reads as nothing deployed. The next look pauses for it.
+    if github.rate_limited().is_some() || deployed.targets.is_empty() {
+        return None;
+    }
+    Some(run_targets_json(repo, web, &deployed, &earlier, &lists))
 }
 
 /// Waits, without going quiet.
@@ -1320,6 +1392,8 @@ fn snapshot_of(
                         status: run.status.clone(),
                         conclusion: run.conclusion.clone(),
                         url: run.html_url.clone(),
+                        actor: run.actor(),
+                        updated_at: run.updated_at.clone(),
                     },
                 )
             })
