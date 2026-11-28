@@ -239,7 +239,9 @@ deplyd hooks remove ./notify.sh
 
 There are working examples in [example-hooks/](example-hooks/): a desktop
 notification for Windows, macOS and Linux, each landing in the notification
-centre rather than a dialog box.
+centre rather than a dialog box, and a Slack message per deploy with what it
+brought. [example-hooks/README.md](example-hooks/README.md#slack) sets up the
+Slack app.
 
 ```bash
 deplyd hooks add ./example-hooks/notify.sh
