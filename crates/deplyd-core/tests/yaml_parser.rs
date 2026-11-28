@@ -194,20 +194,21 @@ fn environment_reads_the_same_written_either_way() {
 }
 
 #[test]
-fn refuses_anchors_rather_than_guessing() {
-    let error = parse("defaults: &base\n  run:\n    working-directory: services/api\n")
-        .expect_err("an anchor should be refused");
-    assert!(error.reason.contains("anchor"), "got: {error}");
-    assert_eq!(error.line, 1);
+fn an_alias_repeats_what_its_anchor_named() {
+    let node =
+        parse("defaults: &base\n  run:\n    working-directory: services/api\nagain: *base\n")
+            .expect("anchors are read");
+    assert_eq!(
+        node.get_str(&["again", "run", "working-directory"]),
+        Some("services/api")
+    );
 }
 
 #[test]
-fn refuses_aliases_rather_than_guessing() {
-    let error = parse("a: &x 1\nb: *x\n").expect_err("an alias should be refused");
-    assert!(
-        error.reason.contains("anchor") || error.reason.contains("alias"),
-        "got: {error}"
-    );
+fn an_alias_to_no_anchor_is_refused() {
+    let error = parse("a: 1\nb: *missing\n").expect_err("an unknown alias should be refused");
+    assert!(error.reason.contains("anchor"), "got: {error}");
+    assert_eq!(error.line, 2);
 }
 
 #[test]
@@ -218,7 +219,7 @@ fn refuses_a_second_document() {
 
 #[test]
 fn an_error_names_the_line() {
-    let error = parse("jobs:\n  deploy:\n    environment: &shared\n").expect_err("refused");
+    let error = parse("jobs:\n  deploy:\n    environment: !!str prod\n").expect_err("refused");
     assert_eq!(error.line, 3, "should point at the offending line");
 }
 
