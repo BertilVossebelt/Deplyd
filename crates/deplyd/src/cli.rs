@@ -193,7 +193,7 @@ pub enum Command {
     Remember {
         /// author, environment, repo, depth or every
         what: Option<String>,
-        /// The value to remember
+        /// The value to remember, or reset to forget it
         value: Option<String>,
     },
 

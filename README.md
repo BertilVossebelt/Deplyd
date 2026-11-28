@@ -82,6 +82,7 @@ deplyd status                     what each target is running, what is pending, 
        remember repo <path>       the same for --repo-path
        remember depth <n>         the same for -D
        remember every <duration>  how often a watch looks, when not told
+       remember <default> reset   forget that default again
 
        completions                shell completion scripts
        quota                      what is left of GitHub's hourly allowance

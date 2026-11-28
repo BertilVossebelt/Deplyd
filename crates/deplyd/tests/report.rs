@@ -502,6 +502,11 @@ fn remember_keeps_a_default_and_says_where() {
     assert!(output.contains("author = Ada Lovelace"), "got:\n{output}");
     assert_eq!(code, 0);
 
+    let (reset, reset_code) = sandbox.deplyd_stubbed(&["remember", "author", "reset"]);
+    assert!(reset.contains("Saved to"), "got:\n{reset}");
+    assert!(!reset.contains("author ="), "got:\n{reset}");
+    assert_eq!(reset_code, 0);
+
     let (bad, bad_code) = sandbox.deplyd_stubbed(&["remember", "nonsense", "x"]);
     assert!(bad.contains("What should be remembered?"), "got:\n{bad}");
     assert_eq!(bad_code, 2);

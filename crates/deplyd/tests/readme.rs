@@ -61,6 +61,7 @@ fn commands_the_readme_lists(text: &str) -> Vec<(String, Option<String>)> {
             .collect();
         match words.as_slice() {
             // A third word is the argument, e.g. the 412 in `status pr 412`.
+            [verb, second, ..] if second.starts_with('<') => found.push((verb.to_string(), None)),
             [verb, second, ..] => found.push((verb.to_string(), Some(second.to_string()))),
             [verb] => found.push((verb.to_string(), None)),
             [] => {}
