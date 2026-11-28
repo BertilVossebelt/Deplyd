@@ -42,7 +42,10 @@ impl Route {
             Route::RunJobs { run_id } => format!("{base}/actions/runs/{run_id}/jobs?per_page=100"),
             Route::JobLog { job_id } => format!("{base}/actions/jobs/{job_id}/logs"),
             Route::Deployments { environment, limit } => match environment {
-                Some(name) => format!("{base}/deployments?environment={name}&per_page={limit}"),
+                Some(name) => format!(
+                    "{base}/deployments?environment={}&per_page={limit}",
+                    encode_query_value(name)
+                ),
                 None => format!("{base}/deployments?per_page={limit}"),
             },
             Route::DeploymentStatuses {
@@ -271,6 +274,20 @@ impl ReadOnlyHttp {
     }
 }
 
+/// Percent-encodes a query value. Vercel names its environments like
+/// "Production – opg-shop", and the space and the dash would break the URL.
+fn encode_query_value(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
 /// Proves at runtime that every route this build can construct is a GET against
 /// the repository it was told to read - so the self-check states this about the
 /// binary, not about the source it came from.
@@ -317,6 +334,18 @@ pub fn routes_are_read_only() -> Result<Vec<String>, Denied> {
 mod tests {
     use super::*;
     use reqwest::header::HeaderMap;
+
+    #[test]
+    fn an_environment_name_is_encoded_into_the_query() {
+        let route = Route::Deployments {
+            environment: Some("Production \u{2013} opg-shop".into()),
+            limit: 20,
+        };
+        assert_eq!(
+            route.path("owner", "repo"),
+            "repos/owner/repo/deployments?environment=Production%20%E2%80%93%20opg-shop&per_page=20"
+        );
+    }
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
         let mut map = HeaderMap::new();
