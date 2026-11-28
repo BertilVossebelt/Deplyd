@@ -20,6 +20,13 @@ pub struct ResolvedSha {
     pub warning: String,
 }
 
+/// The pull request a merge commit merged, as far as grouping needs it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MergedBy {
+    pub number: u32,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Document {
     #[serde(default)]
@@ -33,6 +40,9 @@ struct Document {
     /// Merge commit -> the full shas of the commits it brought in.
     #[serde(default)]
     merge_commits: BTreeMap<String, Vec<String>>,
+    /// Merge commit -> the pull request GitHub says it merged, or none.
+    #[serde(default)]
+    merge_pull_requests: BTreeMap<String, Option<MergedBy>>,
     /// Insertion order, oldest first, for pruning.
     #[serde(default)]
     order: Vec<String>,
@@ -150,6 +160,30 @@ impl Cache {
         self.dirty = true;
     }
 
+    /// `None` when GitHub was never asked about this merge.
+    pub fn pull_request_merged_by(&self, merge: &str) -> Option<Option<&MergedBy>> {
+        self.document
+            .merge_pull_requests
+            .get(&merged_by_key(merge))
+            .map(Option::as_ref)
+    }
+
+    /// Also call when no pull request merged it, so GitHub is not asked again.
+    pub fn remember_pull_request_merged_by(&mut self, merge: &str, merged_by: Option<MergedBy>) {
+        if self.path.as_os_str().is_empty() {
+            return;
+        }
+        let key = merged_by_key(merge);
+        if self.document.merge_pull_requests.contains_key(&key) {
+            return;
+        }
+        self.document
+            .merge_pull_requests
+            .insert(key.clone(), merged_by);
+        self.document.order.push(key);
+        self.dirty = true;
+    }
+
     pub fn save(&mut self) {
         if !self.dirty || self.path.as_os_str().is_empty() {
             return;
@@ -193,6 +227,12 @@ impl Cache {
         for (key, commits) in saved.merge_commits {
             self.document.merge_commits.entry(key).or_insert(commits);
         }
+        for (key, merged_by) in saved.merge_pull_requests {
+            self.document
+                .merge_pull_requests
+                .entry(key)
+                .or_insert(merged_by);
+        }
         self.document.order = order;
     }
 
@@ -202,6 +242,7 @@ impl Cache {
             self.document.shas.remove(&oldest);
             self.document.pull_request_branches.remove(&oldest);
             self.document.merge_commits.remove(&oldest);
+            self.document.merge_pull_requests.remove(&oldest);
         }
     }
 
@@ -228,6 +269,10 @@ fn pull_request_key(number: u32) -> String {
 
 fn merge_key(merge: &str) -> String {
     format!("merge#{merge}")
+}
+
+fn merged_by_key(merge: &str) -> String {
+    format!("merged-by#{merge}")
 }
 
 #[cfg(test)]

@@ -33,6 +33,8 @@ pub enum Route {
     DeploymentStatuses { deployment_id: u64, limit: u32 },
     /// One pull request.
     PullRequest { number: u32 },
+    /// The pull requests a commit belongs to, including the one it merged.
+    CommitPullRequests { sha: String },
     /// The newest published release. A prerelease is never "latest".
     LatestRelease,
 }
@@ -71,6 +73,9 @@ impl Route {
                 limit,
             } => format!("{base}/deployments/{deployment_id}/statuses?per_page={limit}"),
             Route::PullRequest { number } => format!("{base}/pulls/{number}"),
+            Route::CommitPullRequests { sha } => {
+                format!("{base}/commits/{}/pulls", encode_component(sha))
+            }
             Route::LatestRelease => format!("{base}/releases/latest"),
         }
     }
@@ -84,6 +89,7 @@ impl Route {
             Route::Deployments { .. } => "deployments",
             Route::DeploymentStatuses { .. } => "a deployment's statuses",
             Route::PullRequest { .. } => "a pull request",
+            Route::CommitPullRequests { .. } => "a commit's pull requests",
             Route::LatestRelease => "the newest release",
         }
     }
@@ -364,6 +370,9 @@ pub fn routes_are_read_only() -> Result<Vec<String>, Denied> {
             limit: 5,
         },
         Route::PullRequest { number: 1 },
+        Route::CommitPullRequests {
+            sha: "abc123".into(),
+        },
         Route::LatestRelease,
     ];
 
