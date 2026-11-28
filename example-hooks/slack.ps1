@@ -18,7 +18,8 @@
 #   deplyd hooks test
 #
 # The changes are grouped by the scope of their conventional commit title, so
-# "fix(billing): ..." lands under Billing. Titles without one go under Misc.
+# "fix(billing): ..." lands under Billing. Titles without one go under Misc, and
+# when no title has one the changes are a plain list.
 # Deploys starting and single changes going live are left out; a channel
 # wants one message per deploy.
 #
@@ -98,9 +99,17 @@ foreach ($target in $targets) {
     }
 
     # Named scopes in order, then Deps and Misc last, the way the list is read.
-    $groups = $changes | Group-Object { Get-Group $_ } | Sort-Object {
+    $groups = @($changes | Group-Object { Get-Group $_ } | Sort-Object {
         switch ($_.Name) { 'Deps' { 1 } 'Misc' { 2 } default { 0 } }
-    }, Name
+    }, Name)
+
+    # A repository without conventional commit titles gets a plain list, not
+    # one Misc heading over everything.
+    if ($groups.Count -eq 1 -and $groups[0].Name -eq 'Misc') {
+        $lines += ''
+        foreach ($change in $changes) { $lines += Format-Change $change }
+        continue
+    }
     foreach ($group in $groups) {
         $lines += ''
         $lines += "*$(Format-Plain $group.Name)*"

@@ -28,8 +28,9 @@ tells you before a watcher does.
 ## Slack
 
 One message per finished deploy, with what it brought, grouped by the scope of
-each conventional commit title. Titles without a scope go under Misc. Deploys
-starting and single changes going live are left out.
+each conventional commit title. Titles without a scope go under Misc. If no title
+has a scope, the changes are a plain list. Deploys starting and single changes
+going live are left out.
 
 ### A Slack app
 
@@ -96,6 +97,6 @@ back when the machine restarts, whether anyone logs in or not:
 deplyd watch --at-boot --anyone -E staging
 ```
 
-It runs as the account that asked for it, so set the variables and add the
-hook as that account. The main [README](../README.md#at-boot-on-a-server) has
+It runs under the user account that set it up, and uses the variables and
+hooks of that account. The main [README](../README.md#at-boot-on-a-server) has
 the details.
