@@ -385,36 +385,38 @@ Per command, in GitHub requests. W is the number of deploy workflows the environ
 reads. R is the number of runs read: at most 15 per workflow, until every target is
 found and three more runs show nothing new.
 
-| Command                         | Every time                                        | Once         |
-|---------------------------------|---------------------------------------------------|--------------|
-| `status`                        | W run lists, R jobs lists, a `git fetch`          | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
-| `status pr`                     | the same, + 1 for the pull request                | the same     |
-| `status commit`                 | the same as `status`                              | the same     |
-| `status run`                    | W run lists, jobs lists from that run back, a `git fetch` | the same |
-| `watch`, `watch commit`         | per look: the same as `status`                    | the same     |
-| `watch pr`                      | per look: the same, + 1 for the pull request      | the same     |
-| `list runs`                     | W run lists                                       |              |
-| `quota`                         | 2                                                 |              |
-| `update`                        | 1                                                 |              |
-| anything else                   | none                                              |              |
+| Command                 | Every time                                                                     | Once                                                    |
+|-------------------------|--------------------------------------------------------------------------------|---------------------------------------------------------|
+| `status`                | W run lists, R jobs lists, a `git fetch`                                       | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
+| `status pr`             | W run lists, R jobs lists, 1 for the pull request, a `git fetch` only if the commit is missing | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
+| `status commit`         | W run lists, R jobs lists, a `git fetch` only if the commit is missing         | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
+| `status run`            | W run lists, R jobs lists from that run back, a `git fetch`                    | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
+| `watch`, `watch commit` | per look: W run lists, R jobs lists, a `git fetch`                             | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
+| `watch pr`              | per look: W run lists, R jobs lists, 1 for the pull request, a `git fetch`     | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
+| `list runs`             | W run lists                                                                    | none                                                    |
+| `quota`                 | 2                                                                              | none                                                    |
+| `update`                | 1                                                                              | none                                                    |
+| anything else           | none                                                                           | none                                                    |
 
-Jobs lists come in batches of 8, so R is rounded up to a multiple of 8. `status` and
-`watch` also ask about a cancelled run newer than a target, once per run.
+Jobs lists come in batches of 8, so R is rounded up to a multiple of 8. `status`,
+`status pr`, `status commit` and the first look of a `watch` also read the jobs list
+of each cancelled run newer than a target. `status pr` and `status commit` read more
+runs for a target where the change is not deployed, to see if it was rolled back.
 
 Per option and setting:
 
-| Option or setting               | Every time                                        | Once         |
-|---------------------------------|---------------------------------------------------|--------------|
-| `-E`                            | decides W                                         |              |
-| one workflow, several environments | per environment: 1 deployments list + up to 20 statuses, to sort the runs | |
-| `deployments`                   | per environment: 1 deployments list + 1 status per deployment, up to 20. A watcher skips finished ones | |
-| `syncBranches`                  |                                                   | 1 per merged pull request listed |
-| `groupMergedCommits`            |                                                   | 1 per merge whose subject names no pull request. With `syncBranches`, also 1 per pull request whose branch is unknown |
-| `verify`                        | 1 GET per address, to your server, not GitHub     |              |
-| `--every`                       | how often a watch looks, default 60s              |              |
-| `-J, --json` on `status`        | fewer: the pending lists are left out             |              |
-| `-A`, `--anyone`, `-D`          | none, but more commits listed costs more for `syncBranches` and `groupMergedCommits` | |
-| `-T`, `-S`                      | none                                              |              |
+| Option or setting                  | Every time                                                                                   | Once                                                        |
+|------------------------------------|----------------------------------------------------------------------------------------------|-------------------------------------------------------------|
+| `-E`                               | decides which workflows are read, so W                                                       | none                                                        |
+| one workflow, several environments | per environment: 1 deployments list + up to 20 statuses, to sort the runs                    | none                                                        |
+| `deployments`                      | per environment: 1 deployments list + 1 status per deployment, up to 20. A watcher skips finished ones | none                                              |
+| `syncBranches`                     | 1 per pull request listed that is not merged                                                 | 1 per merged pull request listed                            |
+| `groupMergedCommits`               | none                                                                                         | 1 per merge whose subject names no pull request. With `syncBranches`, also 1 per pull request whose branch is unknown |
+| `verify`                           | 1 GET per address, to your server, not GitHub                                                | none                                                        |
+| `--every`                          | decides how often a watch looks, default 60s                                                 | none                                                        |
+| `-J, --json` on `status`           | fewer requests: the pending lists are left out                                               | none                                                        |
+| `-A`, `--anyone`, `-D`             | none of their own. More commits listed means more for `syncBranches` and `groupMergedCommits` | none of their own                                          |
+| `-T`, `-S`                         | none                                                                                         | none                                                        |
 
 More targets can cost more: the runs are read until every target is found. A repo
 with no deploy workflows finds its environments in 1 deployments list + 1 status per
