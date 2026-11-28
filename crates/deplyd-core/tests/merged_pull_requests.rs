@@ -22,6 +22,7 @@ fn target(sha: &str) -> Target {
         skipped: Vec::new(),
         scope: Vec::new(),
         concerns: Vec::new(),
+        server: None,
     }
 }
 

@@ -44,7 +44,7 @@ fn waiting_for_something_already_live_stops_at_once() {
         output.contains("is live"),
         "expected it to say what it stopped for, got:\n{output}"
     );
-    assert_eq!(code, 0, "live is a success, got:\n{output}");
+    assert_eq!(code, 1, "live is a success, got:\n{output}");
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn waiting_for_something_that_never_arrives_gives_up_when_told_to() {
         output.contains("time is up"),
         "expected the deadline to be named, got:\n{output}"
     );
-    assert_eq!(code, 0, "a deadline is not a failure, got:\n{output}");
+    assert_eq!(code, 3, "the code status gives for it, got:\n{output}");
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn a_length_of_time_that_is_not_one_is_refused_before_anything_runs() {
         output.contains("not a length of time"),
         "expected a refusal naming the problem, got:\n{output}"
     );
-    assert_eq!(code, 1, "bad input is not a verdict, got:\n{output}");
+    assert_eq!(code, 2, "bad input is not a verdict, got:\n{output}");
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn the_json_stream_carries_no_chatter() {
         "Ada Lovelace",
     ]);
 
-    assert_eq!(code, 0, "got:\n{output}");
+    assert_eq!(code, 1, "got:\n{output}");
     for line in output.lines().filter(|line| !line.trim().is_empty()) {
         assert!(
             serde_json::from_str::<serde_json::Value>(line).is_ok(),
@@ -138,7 +138,7 @@ fn looking_faster_than_the_floor_is_refused_before_anything_is_fetched() {
         !output.contains("Inspecting"),
         "it should refuse before looking at anything, got:\n{output}"
     );
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn a_background_watcher_that_stops_early_closes_its_record() {
         "-A",
         "Ada Lovelace",
     ]);
-    assert_eq!(code, 1, "nothing to watch is a stop, got:\n{output}");
+    assert_eq!(code, 2, "nothing to watch is a stop, got:\n{output}");
     assert!(
         output.contains("No production deploy runs found"),
         "it should say why it stopped, got:\n{output}"

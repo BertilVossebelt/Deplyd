@@ -46,6 +46,15 @@ impl ShaSource {
     }
 }
 
+/// What a server's version endpoint said about the commit it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerCommit {
+    Matches(String),
+    Differs(String),
+    /// The endpoint could not be reached, or named no commit. Says why.
+    Unreadable(String),
+}
+
 #[derive(Debug, Clone)]
 pub struct Concern {
     pub run_id: u64,
@@ -74,17 +83,27 @@ pub struct Target {
     pub skipped: Vec<String>,
     pub scope: Vec<String>,
     pub concerns: Vec<Concern>,
+    /// What the server's version endpoint said, when one is set for this target.
+    pub server: Option<ServerCommit>,
 }
 
 impl Target {
     /// Whether this target's reading is sound enough to gate on.
     pub fn uncertain(&self) -> bool {
-        !self.concerns.is_empty() || !self.sha_is_exact
+        let server_differs = matches!(self.server, Some(ServerCommit::Differs(_)));
+        !self.concerns.is_empty() || !self.sha_is_exact || server_differs
+    }
+
+    /// The server runs the commit the GitHub evidence names.
+    pub fn verified(&self) -> bool {
+        matches!(self.server, Some(ServerCommit::Matches(_)))
     }
 
     pub fn state(&self) -> &'static str {
         if self.uncertain() {
             "uncertain"
+        } else if self.verified() {
+            "verified"
         } else {
             "deplyd"
         }
@@ -676,6 +695,7 @@ fn target_from_job(
         skipped: job.skipped_steps(),
         scope,
         concerns: Vec::new(),
+        server: None,
     }))
 }
 

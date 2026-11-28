@@ -164,16 +164,17 @@ fn the_documented_exit_codes_are_the_ones_used() {
     use deplyd_core::verdict::{Status, exit_code};
 
     // The table in "In a script".
-    assert_eq!(exit_code(Status::Deplyd, false), 0);
-    assert_eq!(exit_code(Status::NotDeplyd, false), 2);
-    assert_eq!(exit_code(Status::NotCovered, false), 2);
-    assert_eq!(exit_code(Status::Reverted, false), 3);
-    assert_eq!(exit_code(Status::NotMerged, false), 4);
-    assert_eq!(exit_code(Status::NotFound, false), 5);
-    assert_eq!(exit_code(Status::Deplyd, true), 6);
+    assert_eq!(exit_code(Status::Verified, false), 0);
+    assert_eq!(exit_code(Status::Deplyd, false), 1);
+    assert_eq!(exit_code(Status::NotDeplyd, false), 3);
+    assert_eq!(exit_code(Status::NotCovered, false), 3);
+    assert_eq!(exit_code(Status::Reverted, false), 4);
+    assert_eq!(exit_code(Status::NotMerged, false), 5);
+    assert_eq!(exit_code(Status::NotFound, false), 6);
+    assert_eq!(exit_code(Status::Deplyd, true), 7);
 
     let text = readme();
-    for code in ['0', '2', '3', '4', '5', '6', '1'] {
+    for code in ['0', '2', '3', '4', '5', '6', '7', '1'] {
         assert!(
             text.contains(&format!("| `{code}`")),
             "exit code {code} is not in the README table"
