@@ -32,8 +32,8 @@ fn every_check_actually_ran() {
     let results = selfcheck::run();
     assert_eq!(
         results.len(),
-        4,
-        "expected four checks, got {}: {:?}",
+        5,
+        "expected five checks, got {}: {:?}",
         results.len(),
         results.iter().map(|r| r.name).collect::<Vec<_>>()
     );

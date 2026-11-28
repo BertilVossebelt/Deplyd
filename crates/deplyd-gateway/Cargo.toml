@@ -1,6 +1,6 @@
 [package]
 name = "deplyd-gateway"
-description = "The only way deplyd reaches git or GitHub. Reads only, and refuses the rest."
+description = "The only way deplyd reaches git, GitHub or a version endpoint. Reads only, and refuses the rest."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

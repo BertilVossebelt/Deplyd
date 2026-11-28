@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use regex::Regex;
 
 use crate::detect::{DEFAULT_IGNORE_JOBS, WorkflowFacts, facts_from_str, token};
-use crate::settings::{Override, OverrideLocation, Settings, override_location};
+use crate::settings::{Override, OverrideLocation, Settings, VersionCheck, override_location};
 use crate::yaml::YamlError;
 
 /// Folded so `production-api` and `production-web` both answer to `-E production`.
@@ -459,6 +459,22 @@ impl Context {
         self.overrides
             .as_ref()
             .is_some_and(|overrides| overrides.group_merged_commits)
+    }
+
+    pub fn version_checks(&self) -> &[VersionCheck] {
+        self.overrides
+            .as_ref()
+            .map_or(&[], |overrides| overrides.verify.as_slice())
+    }
+
+    /// The version check for a target in the chosen environment, if one is set.
+    pub fn version_check_for(&self, label: &str) -> Option<&VersionCheck> {
+        self.version_checks().iter().find(|check| {
+            let environment = check.environment.as_deref().unwrap_or(&self.environment);
+            let target = check.target.as_deref().unwrap_or(label);
+            environment.eq_ignore_ascii_case(&self.environment)
+                && target.eq_ignore_ascii_case(label)
+        })
     }
 
     /// "production " or "", for sentences that read the same either way.

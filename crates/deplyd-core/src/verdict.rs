@@ -7,7 +7,7 @@ use crate::context::Context;
 use crate::github::{GitHub, PullRequest};
 use crate::history::{self, CommitLine};
 use crate::repo::Repo;
-use crate::targets::{Target, TargetSet};
+use crate::targets::{ServerCommit, Target, TargetSet};
 
 /// What is being asked about. Serialised as the kind alone; the number and the
 /// commit are already fields of the report.
@@ -57,6 +57,8 @@ pub enum CommitSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Status {
+    /// Deplyd, and the server says it runs the deployed commit.
+    Verified,
     Deplyd,
     NotDeplyd,
     Reverted,
@@ -104,6 +106,7 @@ pub struct PullRequestTargetReport {
     pub deployed_commit: String,
     pub status: TargetStatus,
     pub uncertain: bool,
+    pub verified: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub copy: Option<CopyReport>,
     pub reverts: Vec<CommitReport>,
@@ -157,6 +160,39 @@ pub struct TargetReport {
     pub run_id: u64,
     pub run_url: String,
     pub concerns: Vec<ConcernReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerReport>,
+}
+
+/// What the server's version endpoint said.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    pub verified: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+fn server_report(server: &ServerCommit) -> ServerReport {
+    match server {
+        ServerCommit::Matches(commit) => ServerReport {
+            commit: Some(commit.clone()),
+            verified: true,
+            problem: None,
+        },
+        ServerCommit::Differs(commit) => ServerReport {
+            commit: Some(commit.clone()),
+            verified: false,
+            problem: None,
+        },
+        ServerCommit::Unreadable(why) => ServerReport {
+            commit: None,
+            verified: false,
+            problem: Some(why.clone()),
+        },
+    }
 }
 
 pub fn target_reports(context: &Context, targets: &TargetSet) -> Vec<TargetReport> {
@@ -183,6 +219,7 @@ pub fn target_reports(context: &Context, targets: &TargetSet) -> Vec<TargetRepor
                     state: concern.state.clone(),
                 })
                 .collect(),
+            server: target.server.as_ref().map(server_report),
         })
         .collect()
 }
@@ -215,16 +252,18 @@ pub struct PullRequestJson {
     pub targets: Vec<TargetReport>,
 }
 
-/// A verdict, not a failure. `0` only when the change shipped and nothing about the
-/// reading is shaky, so a gate is never told "shipped" on doubted evidence.
+/// A verdict, not a failure. `0` only when the server confirms the change, `1` when
+/// it shipped with nothing shaky about the reading, so a gate is never told
+/// "shipped" on doubted evidence. `2` is left for deplyd not being able to run.
 pub fn exit_code(status: Status, uncertain: bool) -> u8 {
     match status {
-        Status::Deplyd if uncertain => 6,
-        Status::Deplyd => 0,
-        Status::Reverted => 3,
-        Status::NotMerged => 4,
-        Status::NotFound => 5,
-        _ => 2,
+        Status::Verified | Status::Deplyd if uncertain => 7,
+        Status::Verified => 0,
+        Status::Deplyd => 1,
+        Status::Reverted => 4,
+        Status::NotMerged => 5,
+        Status::NotFound => 6,
+        _ => 3,
     }
 }
 
@@ -290,7 +329,12 @@ pub fn commit_report(
             TargetStatus::Deplyd | TargetStatus::DeplydAsCopy
         )
     }) {
-        report.status = Status::Deplyd;
+        let verified = report.targets.iter().all(|entry| entry.verified);
+        report.status = if verified {
+            Status::Verified
+        } else {
+            Status::Deplyd
+        };
     } else {
         report.status = Status::NotDeplyd;
     }
@@ -371,7 +415,12 @@ pub fn pull_request_report(
             TargetStatus::Deplyd | TargetStatus::DeplydAsCopy
         )
     }) {
-        report.status = Status::Deplyd;
+        let verified = report.targets.iter().all(|entry| entry.verified);
+        report.status = if verified {
+            Status::Verified
+        } else {
+            Status::Deplyd
+        };
     } else {
         report.status = Status::NotDeplyd;
     }
@@ -390,6 +439,7 @@ fn target_verdict(
         deployed_commit: target.sha.clone(),
         status: TargetStatus::NotDeplyd,
         uncertain: target.uncertain(),
+        verified: false,
         copy: None,
         reverts: Vec::new(),
         changed_after: Vec::new(),
@@ -399,6 +449,7 @@ fn target_verdict(
         // A cherry-pick or rebase carries the same change under a different sha.
         if let Some(copy) = history::find_copy(repo, commit, &target.sha) {
             entry.status = TargetStatus::DeplydAsCopy;
+            entry.verified = target.verified();
             entry.copy = Some(CopyReport {
                 commit: copy.sha,
                 how: copy.how.to_string(),
@@ -417,6 +468,7 @@ fn target_verdict(
     }
 
     entry.status = TargetStatus::Deplyd;
+    entry.verified = target.verified();
 
     // Information, not a caveat: later edits do not make it less deployed.
     entry.changed_after = history::later_commits_touching(repo, commit, &target.sha, files)
@@ -494,22 +546,24 @@ mod tests {
 
     #[test]
     fn exit_codes_match_what_the_readme_promises() {
-        assert_eq!(exit_code(Status::Deplyd, false), 0);
-        assert_eq!(exit_code(Status::Deplyd, true), 6);
-        assert_eq!(exit_code(Status::NotDeplyd, false), 2);
-        assert_eq!(exit_code(Status::NotCovered, false), 2);
-        assert_eq!(exit_code(Status::CommitMissingLocally, false), 2);
-        assert_eq!(exit_code(Status::Reverted, false), 3);
-        assert_eq!(exit_code(Status::NotMerged, false), 4);
-        assert_eq!(exit_code(Status::NotFound, false), 5);
+        assert_eq!(exit_code(Status::Verified, false), 0);
+        assert_eq!(exit_code(Status::Verified, true), 7);
+        assert_eq!(exit_code(Status::Deplyd, false), 1);
+        assert_eq!(exit_code(Status::Deplyd, true), 7);
+        assert_eq!(exit_code(Status::NotDeplyd, false), 3);
+        assert_eq!(exit_code(Status::NotCovered, false), 3);
+        assert_eq!(exit_code(Status::CommitMissingLocally, false), 3);
+        assert_eq!(exit_code(Status::Reverted, false), 4);
+        assert_eq!(exit_code(Status::NotMerged, false), 5);
+        assert_eq!(exit_code(Status::NotFound, false), 6);
     }
 
     #[test]
     fn uncertainty_only_softens_a_live_verdict() {
         // A shaky reading turns "shipped" into "look first", and changes nothing
         // else: that would report something different, not less confidently.
-        assert_eq!(exit_code(Status::NotDeplyd, true), 2);
-        assert_eq!(exit_code(Status::Reverted, true), 3);
-        assert_eq!(exit_code(Status::NotMerged, true), 4);
+        assert_eq!(exit_code(Status::NotDeplyd, true), 3);
+        assert_eq!(exit_code(Status::Reverted, true), 4);
+        assert_eq!(exit_code(Status::NotMerged, true), 5);
     }
 }

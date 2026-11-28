@@ -470,7 +470,7 @@ fn a_merged_change_inside_the_deployed_commit_is_live() {
     assert!(!report.uncertain);
     assert_eq!(report.targets.len(), 1);
     assert_eq!(report.targets[0].status, TargetStatus::Deplyd);
-    assert_eq!(verdict::exit_code(report.status, report.uncertain), 0);
+    assert_eq!(verdict::exit_code(report.status, report.uncertain), 1);
 }
 
 #[test]
@@ -496,7 +496,7 @@ fn a_change_after_the_deploy_is_not_live() {
 
     let report = verdict::pull_request_report(&context, &world.repo, &github, &set, 500);
     assert_eq!(report.status, Status::NotDeplyd);
-    assert_eq!(verdict::exit_code(report.status, report.uncertain), 2);
+    assert_eq!(verdict::exit_code(report.status, report.uncertain), 3);
 }
 
 #[test]
@@ -531,7 +531,7 @@ fn a_change_that_shipped_and_was_undone_is_reverted_not_live() {
         !report.targets[0].reverts.is_empty(),
         "and it names the revert"
     );
-    assert_eq!(verdict::exit_code(report.status, report.uncertain), 3);
+    assert_eq!(verdict::exit_code(report.status, report.uncertain), 4);
 }
 
 #[test]
@@ -559,7 +559,7 @@ fn an_open_pull_request_is_not_merged() {
     let report = verdict::pull_request_report(&context, &world.repo, &github, &set, 700);
     assert_eq!(report.status, Status::NotMerged);
     assert_eq!(report.state, "OPEN");
-    assert_eq!(verdict::exit_code(report.status, report.uncertain), 4);
+    assert_eq!(verdict::exit_code(report.status, report.uncertain), 5);
 }
 
 #[test]
@@ -568,7 +568,7 @@ fn a_pull_request_nobody_can_see_is_not_found() {
     let report = verdict::pull_request_report(&context, &world.repo, &github, &set, 9999);
 
     assert_eq!(report.status, Status::NotFound);
-    assert_eq!(verdict::exit_code(report.status, report.uncertain), 5);
+    assert_eq!(verdict::exit_code(report.status, report.uncertain), 6);
 }
 
 #[test]
@@ -602,11 +602,11 @@ fn a_change_outside_every_scope_is_not_covered() {
         report.files.iter().any(|f| f.contains("docs/")),
         "and the files are kept so the report can show what was compared"
     );
-    assert_eq!(verdict::exit_code(report.status, report.uncertain), 2);
+    assert_eq!(verdict::exit_code(report.status, report.uncertain), 3);
 }
 
 #[test]
-fn a_live_change_on_an_uncertain_target_exits_six_not_zero() {
+fn a_live_change_on_an_uncertain_target_exits_seven_not_one() {
     // The verdict has not changed; the evidence for it is weaker and says so.
     let (world, github, context, mut set, _) = deployed_world("uncertain");
     set.targets[0].concerns.push(deplyd_core::targets::Concern {
@@ -619,7 +619,7 @@ fn a_live_change_on_an_uncertain_target_exits_six_not_zero() {
     assert!(report.uncertain);
     assert_eq!(
         verdict::exit_code(report.status, report.uncertain),
-        6,
+        7,
         "a gate must never be told shipped on evidence deplyd has questioned"
     );
 }
@@ -757,7 +757,7 @@ fn a_commit_inside_the_deploy_is_deployd() {
         report.number, 0,
         "there is no pull request number to invent"
     );
-    assert_eq!(verdict::exit_code(report.status, report.uncertain), 0);
+    assert_eq!(verdict::exit_code(report.status, report.uncertain), 1);
 }
 
 #[test]
@@ -782,7 +782,7 @@ fn a_commit_after_the_deploy_is_not_deployd() {
 
     let report = verdict::commit_report(&context, &world.repo, &set, &later);
     assert_eq!(report.status, Status::NotDeplyd);
-    assert_eq!(verdict::exit_code(report.status, report.uncertain), 2);
+    assert_eq!(verdict::exit_code(report.status, report.uncertain), 3);
 }
 
 #[test]

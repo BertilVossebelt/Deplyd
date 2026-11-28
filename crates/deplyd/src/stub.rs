@@ -1,11 +1,12 @@
 //! A GitHub made of files on disk, for testing the report without a network.
 //!
-//! `DEPLYD_STUB_DIR` answers the same six routes from files. It changes where answers
-//! come from, not what may be asked.
+//! `DEPLYD_STUB_DIR` answers the GitHub routes and version endpoints from files. It
+//! changes where answers come from, not what may be asked.
 
 use std::path::PathBuf;
 
 use deplyd_core::gateway::http::{HttpError, Route, Transport};
+use deplyd_core::gateway::version::Probe;
 
 pub const STUB_VARIABLE: &str = "DEPLYD_STUB_DIR";
 
@@ -35,6 +36,32 @@ impl FileTransport {
             Route::PullRequest { number } => format!("pr-{number}.json"),
             Route::LatestRelease => "latest-release.json".to_string(),
         }
+    }
+}
+
+/// Version endpoints from the same directory: `version-<host and path>.txt`, with
+/// every character that is not a letter or digit as `-`.
+pub struct FileProbe {
+    directory: PathBuf,
+}
+
+impl FileProbe {
+    pub fn from_environment() -> Option<Self> {
+        let directory = PathBuf::from(std::env::var_os(STUB_VARIABLE)?);
+        directory.is_dir().then_some(Self { directory })
+    }
+}
+
+impl Probe for FileProbe {
+    fn get(&self, url: &str) -> Result<String, String> {
+        let address = url.split_once("://").map_or(url, |(_, rest)| rest);
+        let name: String = address
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        let file = format!("version-{name}.txt");
+        std::fs::read_to_string(self.directory.join(&file))
+            .map_err(|_| format!("no stub file {file}"))
     }
 }
 

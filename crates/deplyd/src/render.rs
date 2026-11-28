@@ -6,7 +6,7 @@ use anstream::{eprintln, println};
 
 use deplyd_core::context::Context;
 use deplyd_core::report::{Entry, Status as StatusReport, entry_width};
-use deplyd_core::targets::{ShaSource, Target, TargetSet};
+use deplyd_core::targets::{ServerCommit, ShaSource, Target, TargetSet};
 use deplyd_core::verdict::{
     Change, PullRequestReport, PullRequestTargetReport, Status, TargetStatus,
 };
@@ -54,10 +54,10 @@ fn leave(code: i32) -> ! {
     std::process::exit(code);
 }
 
-/// Always exit 1: deplyd could not run, which is never a verdict.
+/// Always exit 2: deplyd could not run, which is never a verdict.
 pub fn stop(message: &str, hints: &[String]) -> ! {
     refuse(message, hints);
-    leave(1);
+    leave(2);
 }
 
 /// The same, but it returns, so a caller that owes the shell a different exit
@@ -167,6 +167,7 @@ pub fn target_summary(
                 WARN,
             );
         }
+        server_field(target.server.as_ref());
 
         field(
             "run",
@@ -185,6 +186,18 @@ pub fn target_summary(
         }
 
         println!();
+    }
+}
+
+/// What the version endpoint said. A failed request is a note, not a warning.
+fn server_field(server: Option<&ServerCommit>) {
+    match server {
+        Some(ServerCommit::Matches(commit)) => field("server", &format!("runs {commit}")),
+        Some(ServerCommit::Differs(commit)) => {
+            field_styled("because", &format!("the server runs {commit}"), WARN)
+        }
+        Some(ServerCommit::Unreadable(why)) => field("server", &format!("could not ask: {why}")),
+        None => {}
     }
 }
 
@@ -209,8 +222,10 @@ fn verdict_line(
     web: &WebBase,
     mark: &term::Glyphs,
 ) {
-    let (glyph, word, style) = if !target.concerns.is_empty() || !target.sha_is_exact {
+    let (glyph, word, style) = if target.uncertain() {
         (mark.warn, "UNCERTAIN", WARN)
+    } else if target.verified() {
+        (mark.ok, "VERIFIED", OK)
     } else {
         (mark.ok, "DEPLYD", OK)
     };
@@ -614,7 +629,9 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
             let Some(copy) = &entry.copy else { return };
             println!(
                 "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked} {DIM}as a copy{DIM:#}",
-                entry.label, mark.ok, "DEPLYD"
+                entry.label,
+                mark.ok,
+                deployed_word(entry)
             );
             let detail = if copy.commit.is_empty() {
                 format!("{}: {}", copy.how, copy.subject)
@@ -653,12 +670,17 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
             if entry.uncertain {
                 println!(
                     "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked}{WARN}  {} see UNCERTAIN above{WARN:#}",
-                    entry.label, mark.ok, "DEPLYD", mark.warn
+                    entry.label,
+                    mark.ok,
+                    deployed_word(entry),
+                    mark.warn
                 );
             } else {
                 println!(
                     "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked}",
-                    entry.label, mark.ok, "DEPLYD"
+                    entry.label,
+                    mark.ok,
+                    deployed_word(entry)
                 );
             }
 
@@ -681,6 +703,10 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
             }
         }
     }
+}
+
+fn deployed_word(entry: &PullRequestTargetReport) -> &'static str {
+    if entry.verified { "VERIFIED" } else { "DEPLYD" }
 }
 
 /// `environments`: what `-E` accepts, and where each name came from.

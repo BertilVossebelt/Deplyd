@@ -2,7 +2,7 @@
 //! no source to scan, so this exercises the paths compiled into it.
 
 use crate::git::{ReadOnlyGit, Verb};
-use crate::http;
+use crate::{http, version};
 
 /// The verbs this build may run, frozen. The last of four gates against a new
 /// one arriving quietly; the other three are in `git.rs`.
@@ -178,6 +178,18 @@ pub fn run() -> Vec<CheckResult> {
         Err(denied) => results.push(CheckResult::fail(
             "github routes",
             format!("{}: {}", denied.attempted, denied.reason),
+        )),
+    }
+
+    // The version address comes from a config file, so its client checks the scheme.
+    match version::refuse_other_schemes("file:///etc/passwd") {
+        Ok(()) => results.push(CheckResult::fail(
+            "version address",
+            "a file:// address was allowed",
+        )),
+        Err(_) => results.push(CheckResult::pass(
+            "version address",
+            "GET only, http or https, no GitHub token",
         )),
     }
 

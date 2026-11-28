@@ -19,10 +19,11 @@ use deplyd_core::context::{Context, ContextError};
 use deplyd_core::gateway::credential;
 use deplyd_core::gateway::http::ReadOnlyHttp;
 use deplyd_core::gateway::selfcheck;
+use deplyd_core::gateway::version::{Probe, ReadOnlyProbe};
 use deplyd_core::github::GitHub;
 use deplyd_core::repo::Repo;
 use deplyd_core::settings::Settings;
-use deplyd_core::targets::{self, TargetSet};
+use deplyd_core::targets::{self, ServerCommit, TargetSet};
 use deplyd_core::verdict;
 
 use cli::{Change, Cli, Command, ConfigAction, HookAction, ListWhat, StartupAction, WatchAction};
@@ -300,10 +301,15 @@ fn main() -> ExitCode {
         Command::Watch { replaces, .. } => replaces.clone(),
         _ => None,
     };
+    // Before a whole look there is no verdict to exit on.
+    let no_answer = match &watch_plan {
+        Some(plan) if plan.until.is_some() => ExitCode::from(2),
+        _ => ExitCode::SUCCESS,
+    };
     if let (Some(replaces), Some(watcher)) = (replaces.as_deref(), record.as_mut())
         && wait_until_replaced_watcher_stops(replaces, watcher)
     {
-        return finished(record.as_mut(), options.json, "asked to stop");
+        return finished(record.as_mut(), options.json, "asked to stop", no_answer);
     }
     let deadline = watch_plan
         .as_ref()
@@ -338,7 +344,7 @@ fn main() -> ExitCode {
         // Measured against the deadline the whole watch shares, so waiting out
         // a refusal spends the time it was given rather than adding to it.
         if let Some(reason) = wait_without_going_quiet(wait, &mut record, deadline) {
-            return finished(record.as_mut(), options.json, reason);
+            return finished(record.as_mut(), options.json, reason, no_answer);
         }
         github.forget();
     };
@@ -353,12 +359,15 @@ fn main() -> ExitCode {
         let concerns = targets::concerns_for(&targets.targets[index], &runs, &labels, &github);
         targets.targets[index].concerns = concerns;
     }
+    let probe = open_probe();
+    deplyd_core::version::ask_servers(&context, probe.as_ref(), &mut targets);
 
     if let Some(plan) = watch_plan {
         return watch_loop(
             &context,
             &repo,
             &github,
+            probe.as_ref(),
             &mut cache,
             &web,
             &options,
@@ -614,7 +623,7 @@ fn refuse_if_guard_is_broken() -> Option<ExitCode> {
     anstream::eprintln!("  This build would not be safe to point at a repository.");
     anstream::eprintln!("  Nothing was read and nothing was run.");
     anstream::eprintln!();
-    Some(ExitCode::from(1))
+    Some(ExitCode::from(2))
 }
 
 fn open_repo(requested: &Option<String>, settings: &Settings) -> Repo {
@@ -698,6 +707,18 @@ fn open_github(repo: &Repo) -> (GitHub, (String, String), WebBase) {
             web,
         ),
         Err(error) => render::stop(&error.to_string(), &[]),
+    }
+}
+
+/// Where version endpoints are asked: files when GitHub is stubbed, the network
+/// otherwise.
+fn open_probe() -> Box<dyn Probe> {
+    if let Some(files) = stub::FileProbe::from_environment() {
+        return Box::new(files);
+    }
+    match ReadOnlyProbe::new() {
+        Ok(probe) => Box::new(probe),
+        Err(error) => render::stop(&error, &[]),
     }
 }
 
@@ -794,6 +815,7 @@ fn watch_loop(
     context: &Context,
     repo: &Repo,
     github: &GitHub,
+    probe: &dyn Probe,
     cache: &mut deplyd_core::cache::Cache,
     web: &WebBase,
     options: &cli::Options,
@@ -858,12 +880,17 @@ fn watch_loop(
                 render::watch_paused(wait);
             }
             if let Some(reason) = wait_without_going_quiet(wait, &mut record, deadline) {
-                return finished(record.as_mut(), options.json, reason);
+                let code = match until {
+                    Some(_) => ExitCode::from(2),
+                    None => ExitCode::SUCCESS,
+                };
+                return finished(record.as_mut(), options.json, reason, code);
             }
             github.forget();
             let _ = repo.fetch_again();
             runs = collect_runs(context, github, &quiet);
             targets = targets::build(context, repo, github, &runs, cache, |_| {});
+            deplyd_core::version::ask_servers(context, probe, &mut targets);
             cache.save();
             continue;
         }
@@ -909,7 +936,8 @@ fn watch_loop(
         if let Some(watcher) = record.as_mut()
             && watcher.beat()
         {
-            return finished(record.as_mut(), options.json, "asked to stop");
+            let code = watch_exit_code(context, repo, github, &targets, until.as_ref());
+            return finished(record.as_mut(), options.json, "asked to stop", code);
         }
 
         // Asked after the events, so the run that carried a change is reported
@@ -926,7 +954,8 @@ fn watch_loop(
         }
         let out_of_time = || deadline.is_some_and(|end| Instant::now() >= end);
         if out_of_time() {
-            return finished(record.as_mut(), options.json, "time is up");
+            let code = watch_exit_code(context, repo, github, &targets, until.as_ref());
+            return finished(record.as_mut(), options.json, "time is up", code);
         }
 
         // Never sleep past the deadline: --for 30s with --every 5m should stop at
@@ -939,7 +968,8 @@ fn watch_loop(
 
         // Checked again rather than falling into a look nobody will read.
         if out_of_time() {
-            return finished(record.as_mut(), options.json, "time is up");
+            let code = watch_exit_code(context, repo, github, &targets, until.as_ref());
+            return finished(record.as_mut(), options.json, "time is up", code);
         }
 
         // Everything memoised is from the last look, and a watcher that trusted
@@ -948,6 +978,7 @@ fn watch_loop(
         let _ = repo.fetch_again();
         runs = collect_runs(context, github, &quiet);
         targets = targets::build(context, repo, github, &runs, cache, |_| {});
+        deplyd_core::version::ask_servers(context, probe, &mut targets);
         cache.save();
     }
 }
@@ -1006,6 +1037,7 @@ fn finished(
     record: Option<&mut deplyd_core::watchers::Watcher>,
     json: bool,
     reason: &str,
+    code: ExitCode,
 ) -> ExitCode {
     if !json {
         render::watch_closing(reason);
@@ -1013,7 +1045,38 @@ fn finished(
     if let Some(watcher) = record {
         watcher.mark_stopped();
     }
-    ExitCode::SUCCESS
+    code
+}
+
+/// The code `status` gives for the change being waited for, or 0 when the watch
+/// waits for nothing in particular.
+fn watch_exit_code(
+    context: &Context,
+    repo: &Repo,
+    github: &GitHub,
+    targets: &TargetSet,
+    until: Option<&Asked>,
+) -> ExitCode {
+    let Some(asked) = until else {
+        return ExitCode::SUCCESS;
+    };
+    let report = report_for(context, repo, github, targets, asked);
+    ExitCode::from(verdict::exit_code(report.status, report.uncertain))
+}
+
+fn report_for(
+    context: &Context,
+    repo: &Repo,
+    github: &GitHub,
+    targets: &TargetSet,
+    asked: &Asked,
+) -> verdict::PullRequestReport {
+    match asked {
+        Asked::PullRequest(number) => {
+            verdict::pull_request_report(context, repo, github, targets, *number)
+        }
+        Asked::Commit(reference) => verdict::commit_report(context, repo, targets, reference),
+    }
 }
 
 /// Whether the thing being waited for has happened, and what to say about it.
@@ -1025,18 +1088,25 @@ fn watch_reached(
     targets: &TargetSet,
     until: Option<&Asked>,
 ) -> Option<(ExitCode, &'static str)> {
-    let report = match until? {
-        Asked::PullRequest(number) => {
-            verdict::pull_request_report(context, repo, github, targets, *number)
-        }
-        Asked::Commit(reference) => verdict::commit_report(context, repo, targets, reference),
-    };
+    let report = report_for(context, repo, github, targets, until?);
+
+    // A server still on the old commit is a restart in progress, so wait for it.
+    let server_behind = report.targets.iter().any(|entry| {
+        let server = targets
+            .get(&entry.label)
+            .and_then(|target| target.server.as_ref());
+        matches!(server, Some(ServerCommit::Differs(_)))
+    });
 
     match report.status {
-        verdict::Status::Deplyd => Some((ExitCode::SUCCESS, "what you were waiting for is live")),
+        verdict::Status::Deplyd if server_behind => None,
+        verdict::Status::Verified | verdict::Status::Deplyd => Some((
+            ExitCode::from(verdict::exit_code(report.status, report.uncertain)),
+            "what you were waiting for is live",
+        )),
         // A pull request that cannot ever go live is not something to wait out.
         verdict::Status::NotFound | verdict::Status::NotCovered => Some((
-            ExitCode::from(verdict::exit_code(report.status, false)),
+            ExitCode::from(verdict::exit_code(report.status, report.uncertain)),
             "there is nothing here to wait for",
         )),
         _ => None,
@@ -1610,7 +1680,7 @@ fn run_at_startup(id: Option<&str>) -> ExitCode {
 
     match start_boot_entry(&entry) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::FAILURE,
+        Err(_) => ExitCode::from(2),
     }
 }
 
