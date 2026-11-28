@@ -279,7 +279,9 @@ pub enum WatchAction {
     },
 
     /// Start a watch that starts at boot now, without waiting for the next boot
-    Run {
+    // Boot files written before the rename call `watch run`.
+    #[command(alias = "run")]
+    Start {
         /// The id, or enough of it to be unambiguous
         id: Option<String>,
     },
@@ -438,7 +440,7 @@ impl Command {
                 Some(WatchAction::Commit { .. }) => "watch commit",
                 Some(WatchAction::Stop { .. }) => "watch stop",
                 Some(WatchAction::Restart { .. }) => "watch restart",
-                Some(WatchAction::Run { .. }) => "watch run",
+                Some(WatchAction::Start { .. }) => "watch start",
                 Some(WatchAction::Log { .. }) => "watch log",
                 Some(WatchAction::Startup { .. }) => "watch startup run",
             },
@@ -751,7 +753,8 @@ mod tests {
         for (line, name) in [
             (vec!["deplyd", "watch", "stop", "abc"], "watch stop"),
             (vec!["deplyd", "watch", "restart"], "watch restart"),
-            (vec!["deplyd", "watch", "run", "abc"], "watch run"),
+            (vec!["deplyd", "watch", "start", "abc"], "watch start"),
+            (vec!["deplyd", "watch", "run", "abc"], "watch start"),
             (vec!["deplyd", "watch", "log", "abc"], "watch log"),
             (
                 vec!["deplyd", "watch", "startup", "run", "abc"],
