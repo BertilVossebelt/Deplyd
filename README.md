@@ -2,9 +2,10 @@
 
 _Is my pull request deployed?_
 
-Deplyd answers that for any repo that deploys through GitHub Actions. It names the
-commit each environment was last deployed from and tells you which of your changes are
-in it.
+Deplyd answers that for any repo that deploys through GitHub Actions or GitHub
+Deployments. Services like Vercel and Netlify record their deploys as the latter. It
+names the commit each environment was last deployed from and tells you which of
+your changes are in it.
 
 GitHub's deployments page shows one row per deploy run with one commit title. 
 It never shows which commits went out, so answering this by hand means opening runs,
@@ -56,7 +57,7 @@ what about.
 deplyd status                     what each target is running, what is pending, and your changes in it
        status pr <number>         is that pull request live?
        status commit <ref>        is that commit live? any ref, HEAD included
-       status run <id>            what that deploy run brought, per target
+       status run <id>            what that deploy run or deployment brought, per target
 
        watch                      deploys and changes going live, as they happen
        watch pr <number>          the same, until that pull request is live
@@ -67,7 +68,7 @@ deplyd status                     what each target is running, what is pending, 
        watch log <id>             what a watcher last said
 
        list environments          environments that -E accepts
-       list runs                  recent deploy runs, with their IDs
+       list runs                  recent deploy runs and deployments, with their IDs
        list authors               names that -A accepts
        list watchers              what is watching in the background
        list hooks                 scripts a watcher kicks
@@ -111,9 +112,6 @@ short list that applies to it.
 | `-F, --force`             | `config init`, to rewrite a file that exists                                 |
 | `-h, --help`              | anything; on `status` and `watch` it also explains the terms the report uses |
 | `-V, --version`           | which deplyd this is                                                         |
-
-When `--depth` stops a target early the count reads `355+`, so a ceiling is never shown
-as a total.
 
 ## Watching
 
@@ -167,15 +165,6 @@ deplyd watch stop a1b2c3        # stops it, and stops it coming back
 deplyd watch start d4e5f6       # start it now, without waiting for the next login
 ```
 
-While one is not running, `list watchers` shows it as "next login", with the id
-`watch start` takes.
-
-| Platform |                                                                                     |
-|----------|-------------------------------------------------------------------------------------|
-| Windows  | a `.cmd` in the Startup folder                                                      |
-| macOS    | a LaunchAgent plist in `~/Library/LaunchAgents`                                     |
-| Linux    | a systemd user unit in `~/.config/systemd/user`                                     |
-
 Stopping it also keeps it from starting at login, but leaves the file in place
 and names the path if you want to remove it yourself. Running the watch with
 `--at-login` again turns it back on.
@@ -183,8 +172,8 @@ and names the path if you want to remove it yourself. Running the watch with
 ### At boot, on a server
 
 `--at-boot` starts the watch when the machine starts, whether anyone logs in or
-not. Together with a hook, a server can announce every deploy. It runs as the
-account that asked for it, so register the hooks as that account too.
+not. Together with a hook, a server can announce every deploy. It runs under the
+user account that set it up, and uses the hooks registered on that account.
 
 ```bash
 deplyd hooks add ./example-hooks/slack.sh
@@ -192,13 +181,8 @@ deplyd watch --at-boot --anyone -E staging --every 5m
 deplyd watch --at-boot --anyone -E production --every 5m
 ```
 
-A watcher looks at one environment, so each one gets its own.
-
-| Platform |                                                                                     |
-|----------|-------------------------------------------------------------------------------------|
-| Windows  | a scheduled task that starts at boot; needs an elevated shell                       |
-| macOS    | not offered                                                                         |
-| Linux    | the same systemd user unit, with `loginctl enable-linger` so it starts without a login |
+A watcher looks at one environment, so each one gets its own. On Windows,
+`--at-boot` needs an elevated shell. macOS is not supported.
 
 On Windows the task stores no password, so Windows keeps no sign-in for it. It
 cannot read what `gh` keeps in the Credential Manager. Set `GITHUB_TOKEN` as a
@@ -208,9 +192,8 @@ Every look costs API requests, more of them the more deploy workflows a repo has
 of an hourly allowance shared with `gh`. So be careful not to run it too fast for
 too long. Especially if you have a lot of deploy workflows.
 
-`deplyd quota` shows what is left and when it refills. GitHub reports that
-differently depending on what you ask, so the figure is the lowest of what it
-said - a floor, not a count. When it runs out, deplyd says so and stops.
+`deplyd quota` shows what is left and when it refills. When it runs out, deplyd
+says so. A watcher waits for the refill.
 
 ## Hooks
 
@@ -311,6 +294,42 @@ server can prove the process actually cycled. If the server tells which commit i
 set `verify` and deplyd asks it: a match is `VERIFIED`. If the server cannot be asked,
 the target stays `DEPLYD`.
 
+## Deploys outside Actions
+
+Services like Vercel deploy without a workflow. They record each deploy on GitHub
+as a deployment, with the commit it deployed. Deplyd reads these deployments as
+deploys, so `status`, `status pr`, `watch` and hooks work the same as for Actions.
+
+If a repository has no deploy workflows, Deplyd finds its deployments
+automatically. A Vercel-only repository needs no setup.
+
+```
+$ deplyd status -E production
+
+production  -  3 targets
+
+  STOREFRONT  everything
+  + DEPLYD     b5357988f  2026-11-27 15:05  Round cutout corners in the render (#6371)
+    deployment 8111717504
+```
+
+Each GitHub environment becomes a target. The part before the dash is the
+environment and the part after it is the label, so `Production – storefront`
+shows up as `STOREFRONT` under `-E production`.
+
+`list runs` shows each deployment with its ID, and `status run` accepts that ID.
+
+If a repository has both deploy workflows and deployments, list the deployment
+environments in `.deplyd.json`:
+
+```json
+{
+  "deployments": ["Production – web", "Preview – web"]
+}
+```
+
+`deplyd config` shows the deployment environments it uses.
+
 ## Adapting it to your repo
 
 GitHub Actions is flexible enough that detection will not always land. `deplyd config`
@@ -373,30 +392,18 @@ fixes.
 | a target            | a job that ships: it declares an `environment:`, runs a known deploy or publish step, or hands off to another workflow                                                                 |
 | that, more loosely  | if no job in the workflow looks like it ships: any job that is not plumbing, with at least three steps                                                                                 |
 | that target's scope | the job's `defaults.run.working-directory`; or a directory all its steps agree on; or the workflow's own `paths:` trigger filter                                                       |
+| a deploy outside Actions | no deploy workflow is found and GitHub has deployments that no run made; or the environment is named in `deployments`                                                           |
 
 A job's name becomes its label, so `deploy-api` reports as `API`. Environments are
 optional: a repo with one `deploy.yml` and none at all works.
 
-### Deploys outside Actions
-
-Vercel and similar services deploy without a workflow, and record each deploy on
-GitHub as a deployment, with its commit. When a repository has no deploy workflow,
-deplyd reads those instead. Each environment becomes a target, labelled by the
-part after the dash, so `Production – storefront` reports as `STOREFRONT` under
-`-E production`. In a repository that has deploy workflows too, name the
-environments in `deployments`.
-
-A deployment names its commit itself, so there is no log to read. It shows in
-`list runs` as a deployment, and `status run` takes its ID.
-
 ## Read-only
 
-Deplyd never writes to GitHub and never changes your code. The dangerous operations do not exist rather than being refused: every git call names
-a verb from a fixed set with no `push` and no `checkout`, and every GitHub request is
-one of a few GET routes with no method to set. A `verify` address gets a plain GET, without your GitHub token. Because a compiled binary cannot audit
-the source it came from, every run exercises its own refusal paths first, and a build
-whose guard has been weakened refuses to read a repository at all. This stops accidents, not someone determined to get around them.
-
+Deplyd never writes to GitHub and never changes your code. Git commands come from a
+fixed list without `push` or `checkout`, and GitHub is only read with GET requests.
+A `verify` address gets a GET without your GitHub token. Every run tests these
+guards first, and refuses to start if they fail. This stops accidents, not someone
+determined to get around them.
 
 ```
 $ deplyd check
@@ -417,6 +424,7 @@ These are kept to a minimum and never change your remote repository. The excepti
   logs, old ones tidied away - or `.deplyd.json` in the repo if you put one there
 - one file in this machine's startup folder, or a scheduled task, and only if
   you ask for it with `--at-login` or `--at-boot`. The only thing it writes outside its own directory
+
 ## Limitations
 
 - Deploys outside GitHub Actions are seen only through GitHub Deployments. A service
