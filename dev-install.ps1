@@ -55,7 +55,15 @@ try {
         }
 
         if ($Revert) {
-            Invoke-Uninstall
+            # Thrown, so the message is shown here rather than as an error record.
+            try {
+                Invoke-Uninstall
+            } catch {
+                Write-Host ''
+                Write-Host $_.Exception.Message -ForegroundColor Red
+                Write-Host ''
+                return
+            }
             Write-Host 'Now reinstall the published release:' -ForegroundColor Cyan
             Write-Host '  irm https://raw.githubusercontent.com/BertilVossebelt/Deplyd/main/install.ps1 | iex'
             Write-Host ''
@@ -117,9 +125,11 @@ try {
     if ($Persist) {
         # --- the parts that outlive the terminal ---------------------------
 
-        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-        if (($userPath -split ';') -notcontains $installDir) {
-            [Environment]::SetEnvironmentVariable('Path', "$userPath;$installDir", 'User')
+        $userPath = Get-UserPath
+        $expanded = @($userPath -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) })
+        if ($expanded -notcontains $installDir) {
+            $joined = if ($userPath) { "$($userPath.TrimEnd(';'));$installDir" } else { $installDir }
+            Set-UserPath $joined
             Write-Host '  path       added for your account' -ForegroundColor DarkGray
         }
         $env:Path = "$env:Path;$installDir"

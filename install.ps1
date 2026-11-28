@@ -33,6 +33,9 @@ param(
     [switch] $Purge
 )
 
+# Piped to iex, this runs in your session. The work runs in a block of its own, so
+# its preferences and helpers do not stay behind there.
+$deplydInstaller = {
 $ErrorActionPreference = 'Stop'
 
 if ($env:DEPLYD_UNINSTALL) { $Uninstall = $true }
@@ -111,11 +114,34 @@ function Remove-SetAside {
         ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
 }
 
+# Thrown rather than exit: piped to iex, exit would close your terminal.
 function Fail($message) {
-    Write-Host ''
-    Write-Host $message -ForegroundColor Red
-    Write-Host ''
-    exit 1
+    throw $message
+}
+
+# The user PATH as it is stored, with a %VARIABLE% in it left unexpanded.
+function Get-UserPath {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    try {
+        return [string] $key.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+    } finally {
+        $key.Close()
+    }
+}
+
+# Writes the user PATH back as the type it was, so a %VARIABLE% stays one.
+function Set-UserPath($value) {
+    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    try {
+        $kind = [Microsoft.Win32.RegistryValueKind]::ExpandString
+        if ($key.GetValueNames() -contains 'Path') { $kind = $key.GetValueKind('Path') }
+        $key.SetValue('Path', $value, $kind)
+    } finally {
+        $key.Close()
+    }
+    # A registry write is not announced to new terminals; a change through Environment is.
+    [Environment]::SetEnvironmentVariable('DEPLYD_PATH_CHANGED', '1', 'User')
+    [Environment]::SetEnvironmentVariable('DEPLYD_PATH_CHANGED', $null, 'User')
 }
 
 # --- what this installer writes to a profile --------------------------------
@@ -126,12 +152,15 @@ $endMarker = '# <<< deplyd completions <<<'
 # Anything the script defines, so a copy predating the markers is still recognised.
 $unmarked = '^\s*(if \(-not \(Get-Command dp |\$script:Deplyd|Register-ArgumentCompleter -Native -CommandName .deplyd|function script:Deplyd)'
 
+# The profile without deplyd's lines. The first time there are some, the profile
+# as it was is kept beside it as .deplyd-bak.
 function Remove-DeplydBlock($path) {
     if (-not (Test-Path -LiteralPath $path)) { return @() }
 
+    $lines = @(Get-Content -LiteralPath $path)
     $kept = @()
     $inBlock = $false
-    foreach ($line in @(Get-Content -LiteralPath $path)) {
+    foreach ($line in $lines) {
         if ($line -eq $startMarker) { $inBlock = $true; continue }
         if ($line -eq $endMarker) { $inBlock = $false; continue }
         if ($inBlock) { continue }
@@ -139,12 +168,28 @@ function Remove-DeplydBlock($path) {
         $kept += $line
     }
 
-    # An unmarked copy runs to the end of the file, appending being how it got there.
+    # A copy predating the markers ends with the completer, where its braces close.
+    $first = -1
     for ($i = 0; $i -lt $kept.Count; $i++) {
-        if ($kept[$i] -match $unmarked) {
-            $kept = if ($i -eq 0) { @() } else { @($kept | Select-Object -First $i) }
-            break
-        }
+        if ($kept[$i] -match $unmarked) { $first = $i; break }
+    }
+    $last = -1
+    $depth = 0
+    $inCompleter = $false
+    for ($i = [Math]::Max($first, 0); $first -ge 0 -and $i -lt $kept.Count; $i++) {
+        if ($kept[$i] -match '^\s*Register-ArgumentCompleter -Native -CommandName .deplyd') { $inCompleter = $true }
+        if (-not $inCompleter) { continue }
+        $depth += ([regex]::Matches($kept[$i], '\{')).Count - ([regex]::Matches($kept[$i], '\}')).Count
+        if ($depth -le 0) { $last = $i; break }
+    }
+    if ($last -ge 0) {
+        $before = @($kept | Select-Object -First $first)
+        $after = @($kept | Select-Object -Skip ($last + 1))
+        $kept = $before + $after
+    }
+
+    if ($kept.Count -ne $lines.Count -and -not (Test-Path -LiteralPath "$path.deplyd-bak")) {
+        Copy-Item -LiteralPath $path -Destination "$path.deplyd-bak" -Force
     }
     return $kept
 }
@@ -167,13 +212,58 @@ function Remove-Completions {
 
 # Your PATH only, and only the entry this installer added.
 function Remove-FromPath {
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $userPath = Get-UserPath
     if (-not $userPath) { return }
 
-    $kept = @($userPath -split ';' | Where-Object { $_ -ne $installDir })
-    if ($kept.Count -ne ($userPath -split ';').Count) {
-        [Environment]::SetEnvironmentVariable('Path', ($kept -join ';'), 'User')
+    $entries = @($userPath -split ';')
+    $kept = @($entries | Where-Object { [Environment]::ExpandEnvironmentVariables($_) -ne $installDir })
+    if ($kept.Count -ne $entries.Count) {
+        Set-UserPath ($kept -join ';')
         Write-Host '  path       entry removed for your account' -ForegroundColor DarkGray
+    }
+}
+
+# Asked by error id rather than by message, which is in the machine's language.
+function Test-TaskMissing($name) {
+    try {
+        Get-ScheduledTask -TaskName $name -ErrorAction Stop | Out-Null
+        return $false
+    } catch {
+        return $_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*'
+    }
+}
+
+# What -at-login and -at-boot wrote, found by the records deplyd keeps of them.
+# deplyd does not delete, so the installer takes them back.
+function Remove-StartupEntries {
+    $records = Join-Path $env:APPDATA 'deplyd\startup'
+    if (-not (Test-Path -LiteralPath $records)) { return }
+
+    $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup'
+    foreach ($record in @(Get-ChildItem -LiteralPath $records -Filter '*.json' -File)) {
+        $id = $record.BaseName
+        try {
+            $entry = Get-Content -LiteralPath $record.FullName -Raw | ConvertFrom-Json
+        } catch {
+            Write-Host "  startup    $($record.FullName) does not parse, skipped" -ForegroundColor Yellow
+            continue
+        }
+
+        if ($entry.at_boot) {
+            $code = Invoke-Native 'schtasks.exe' @('/delete', '/tn', "deplyd-$id", '/f')
+            if ($code -ne 0 -and -not (Test-TaskMissing "deplyd-$id")) {
+                Write-Host "  startup    task deplyd-$id left - from an elevated shell: schtasks /delete /tn deplyd-$id /f" -ForegroundColor Yellow
+                continue
+            }
+            Write-Host "  startup    task deplyd-$id removed" -ForegroundColor DarkGray
+        } else {
+            $file = Join-Path $startup "deplyd-$id.cmd"
+            if (Test-Path -LiteralPath $file) {
+                Remove-Item -LiteralPath $file -Force
+                Write-Host "  startup    removed $file" -ForegroundColor DarkGray
+            }
+        }
+        Remove-Item -LiteralPath $record.FullName -Force
     }
 }
 
@@ -220,6 +310,7 @@ function Invoke-Uninstall {
             "Stop it first: deplyd list watchers, then deplyd watch stop <id>, and give it a moment to notice. Nothing was removed.")
     }
     Remove-SetAside
+    Remove-StartupEntries
 
     # Ours only if this installer made it: a hard link to the binary, or a copy.
     if (Test-Path -LiteralPath $alias) {
@@ -440,9 +531,11 @@ try {
 # --- PATH -------------------------------------------------------------------
 
 # Your PATH only, never the machine's, so this needs no administrator.
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (($userPath -split ';') -notcontains $installDir) {
-    [Environment]::SetEnvironmentVariable('Path', "$userPath;$installDir", 'User')
+$userPath = Get-UserPath
+$expanded = @($userPath -split ';' | ForEach-Object { [Environment]::ExpandEnvironmentVariables($_) })
+if ($expanded -notcontains $installDir) {
+    $joined = if ($userPath) { "$($userPath.TrimEnd(';'));$installDir" } else { $installDir }
+    Set-UserPath $joined
     Write-Host '  path       added for your account' -ForegroundColor DarkGray
 }
 $env:Path = "$env:Path;$installDir"
@@ -483,10 +576,10 @@ try {
     # And into this session. The profile was read when this terminal opened, so
     # an update run from it leaves the old completer in place until the next
     # one: the verbs added since then complete as files. Piped to iex, as the
-    # documented line does, this runs in the session's own scope, which is
-    # where the profile would have put it. Run as a file it lands in a scope
-    # that ends with the file, and the next terminal, which reads the profile,
-    # is what fixes that.
+    # documented line does, the script: definitions land in the session's own
+    # scope, which is where the profile would have put them. Run as a file they
+    # land in a scope that ends with the file, and the next terminal, which reads
+    # the profile, is what fixes that.
     . ([scriptblock]::Create(($block -join "`n"))) 2>$null
 
     Write-Host "  completion added to $profilePath" -ForegroundColor DarkGray
@@ -501,3 +594,23 @@ Write-Host ''
 Write-Host 'Done. From inside any repo:' -ForegroundColor Green
 Write-Host '  dp status'
 Write-Host ''
+}
+
+# dev-install.ps1 wants the functions, so they are defined in its scope instead.
+if ($env:DEPLYD_SOURCE_ONLY) {
+    . $deplydInstaller
+    Remove-Variable deplydInstaller
+    return
+}
+
+try {
+    & $deplydInstaller
+} catch {
+    Write-Host ''
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    Write-Host ''
+    # Only a script run as a file gives a code; under iex exit would close the terminal.
+    if ($MyInvocation.MyCommand.CommandType -eq 'ExternalScript') { exit 1 }
+} finally {
+    Remove-Variable deplydInstaller -ErrorAction SilentlyContinue
+}

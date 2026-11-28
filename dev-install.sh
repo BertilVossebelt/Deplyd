@@ -110,7 +110,7 @@ deplyd_dev() {
                 *":$destination:"*) ;;
                 *)
                     if [ "$shell" = fish ]; then
-                        printf '%s\n' "fish_add_path $destination" >> "$rc"
+                        printf '%s\n' "fish_add_path \"$destination\"" >> "$rc"
                     else
                         printf '%s\n' "export PATH=\"$destination:\$PATH\"" >> "$rc"
                     fi
