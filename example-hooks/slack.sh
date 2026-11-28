@@ -96,10 +96,13 @@ body=$(printf '%s' "$payload" | jq -c '
     | {text: join("\n")}
 ')
 
+# The webhook URL and the token are secrets, so they reach curl on stdin as a
+# config file rather than as arguments that ps would show.
 if [ -n "$webhook" ]; then
-  curl --silent --show-error --fail --max-time 20 \
-    -H 'Content-Type: application/json; charset=utf-8' \
-    --data "$body" "$webhook" >/dev/null
+  printf 'url = "%s"\n' "$webhook" |
+    curl --config - --silent --show-error --fail --max-time 20 \
+      -H 'Content-Type: application/json; charset=utf-8' \
+      --data "$body" >/dev/null
 fi
 [ -n "$token" ] || exit 0
 
@@ -107,10 +110,10 @@ fi
 failed=0
 for place in $places; do
   message=$(printf '%s' "$body" | jq -c --arg place "$place" '. + {channel: $place}')
-  answer=$(curl --silent --show-error --fail --max-time 20 \
-    -H 'Content-Type: application/json; charset=utf-8' \
-    -H "Authorization: Bearer $token" \
-    --data "$message" https://slack.com/api/chat.postMessage)
+  answer=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+    curl --config - --silent --show-error --fail --max-time 20 \
+      -H 'Content-Type: application/json; charset=utf-8' \
+      --data "$message" https://slack.com/api/chat.postMessage)
   # Slack answers 200 either way; ok says whether it was posted.
   if [ "$(printf '%s' "$answer" | jq -r '.ok')" != "true" ]; then
     echo "deplyd: Slack refused the message to $place: $(printf '%s' "$answer" | jq -r '.error')" >&2

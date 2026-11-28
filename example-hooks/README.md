@@ -19,8 +19,8 @@ deplyd watch --background
 
 Both read one JSON event on stdin and nothing else. `notify.sh` uses `jq` when
 it is there and a plain substitution when it is not; the fallback reads a flat
-object and would not survive a quote inside a value, which is the first thing to
-fix if you build on it.
+object and undoes `\"` and `\\`, which a revert's title carries, but leaves other
+escapes such as `\n` as they are.
 
 They exit non-zero when there is no notifier to reach, so `deplyd hooks test`
 tells you before a watcher does.

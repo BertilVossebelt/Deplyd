@@ -17,13 +17,17 @@ payload=$(cat)
 [ -n "$payload" ] || exit 0
 
 # jq if it is here, a plain substitution if it is not. The fallback reads one
-# flat object and would not survive a quote inside a value - which deplyd does
-# not send, but is the first thing to fix if you build on this.
+# flat object and undoes \" and \\, which a revert's title carries, but leaves
+# other escapes such as \n or é as they are.
 field() {
   if command -v jq >/dev/null 2>&1; then
     printf '%s' "$payload" | jq -r ".$1 // empty"
   else
-    printf '%s' "$payload" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"
+    # \\ goes through a byte no title carries, so it cannot pair with a quote.
+    soh=$(printf '\001')
+    printf '%s' "$payload" |
+      sed -n "s/.*\"$1\":\"\([^\"\\\\]*\(\\\\.[^\"\\\\]*\)*\)\".*/\1/p" |
+      sed -e "s/\\\\\\\\/$soh/g" -e 's/\\"/"/g' -e "s/$soh/\\\\/g"
   fi
 }
 
@@ -45,11 +49,13 @@ case "$kind" in
 esac
 
 if command -v osascript >/dev/null 2>&1; then
-  # Quotes doubled, so a commit message with one in it cannot end the string
-  # and become AppleScript of its own.
-  safe_headline=$(printf '%s' "$headline" | sed 's/"/\\"/g')
-  safe_title=$(printf '%s' "$title" | sed 's/"/\\"/g')
-  osascript -e "display notification \"$safe_title\" with title \"$safe_headline\""
+  # Handed over as arguments rather than written into the script, so a commit
+  # title cannot become AppleScript of its own.
+  osascript - "$headline" "$title" <<'EOF'
+on run argv
+  display notification (item 2 of argv) with title (item 1 of argv)
+end run
+EOF
   exit 0
 fi
 
