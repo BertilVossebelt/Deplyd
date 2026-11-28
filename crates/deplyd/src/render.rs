@@ -1347,7 +1347,7 @@ pub fn watchers(held: &[deplyd_core::watchers::Watcher], booted: &[deplyd_core::
     let hidden = finished.len().saturating_sub(FINISHED_SHOWN);
 
     println!(
-        "{ACCENT}Watchers ({} running, {} at startup){ACCENT:#}",
+        "{ACCENT}Watchers ({} running, {} at login or boot){ACCENT:#}",
         live.len(),
         enabled.len()
     );
@@ -1358,8 +1358,8 @@ pub fn watchers(held: &[deplyd_core::watchers::Watcher], booted: &[deplyd_core::
             State::Stopping => (mark.warn, WARN, "stopping"),
             _ => (mark.ok, OK, "running"),
         };
-        let at_boot = enabled.iter().any(|entry| entry.id == watcher.startup_id);
-        let tag = if at_boot { "  at startup" } else { "" };
+        let entry = enabled.iter().find(|entry| entry.id == watcher.startup_id);
+        let tag = entry.map(|entry| starts_when(entry)).unwrap_or_default();
         println!(
             "  {style}{glyph} {:<12}{style:#} {:<10} {DIM}{}{DIM:#}{ACCENT}{tag}{ACCENT:#}",
             watcher.id,
@@ -1371,11 +1371,16 @@ pub fn watchers(held: &[deplyd_core::watchers::Watcher], booted: &[deplyd_core::
 
     for entry in &waiting {
         println!(
-            "  {DIM}{} {:<12} {:<10} {}{DIM:#}{ACCENT}  at startup{ACCENT:#}",
+            "  {DIM}{} {:<12} {:<10} {}{DIM:#}{ACCENT}{}{ACCENT:#}",
             mark.dot,
             entry.id,
-            "next boot",
-            describe_boot_watch(&entry.args)
+            if entry.at_boot {
+                "next boot"
+            } else {
+                "next login"
+            },
+            describe_boot_watch(&entry.args),
+            starts_when(entry)
         );
         println!("     {DIM}{}{DIM:#}", entry.repo);
     }
@@ -1401,10 +1406,21 @@ pub fn watchers(held: &[deplyd_core::watchers::Watcher], booted: &[deplyd_core::
             deplyd_core::watchers::directory().display()
         );
     }
-    println!("{DIM}deplyd watch stop <id> also keeps one from coming back at startup.{DIM:#}");
+    println!(
+        "{DIM}deplyd watch stop <id> also keeps one from coming back at login or boot.{DIM:#}"
+    );
     println!("{DIM}deplyd watch restart starts them again on this version.{DIM:#}");
     println!("{DIM}deplyd watch log <id> shows what one last said.{DIM:#}");
     println!();
+}
+
+/// The tag that says when an entry starts its watch again.
+fn starts_when(entry: &deplyd_core::startup::Entry) -> &'static str {
+    if entry.at_boot {
+        "  at boot"
+    } else {
+        "  at login"
+    }
 }
 
 /// Summarises what a watcher looks at, like "production - Ada, every 1m".
@@ -1545,7 +1561,8 @@ pub fn watcher_log(watcher: &deplyd_core::watchers::Watcher) {
 pub fn startup_registered(entry: &deplyd_core::startup::Entry) {
     println!();
     println!(
-        "{OK}It will start at boot too{OK:#}  {DIM}{}{DIM:#}",
+        "{OK}It will start at {} too{OK:#}  {DIM}{}{DIM:#}",
+        if entry.at_boot { "boot" } else { "login" },
         entry.id
     );
     println!();
@@ -1557,7 +1574,11 @@ pub fn startup_registered(entry: &deplyd_core::startup::Entry) {
 /// file deplyd would have written cannot be taken back.
 pub fn startup_already(entry: &deplyd_core::startup::Entry) {
     println!();
-    println!("{OK}Already starts at boot{OK:#}  {DIM}{}{DIM:#}", entry.id);
+    println!(
+        "{OK}Already starts at {}{OK:#}  {DIM}{}{DIM:#}",
+        if entry.at_boot { "boot" } else { "login" },
+        entry.id
+    );
     println!();
     println!("  {DIM}{}{DIM:#}", entry.os_file);
     println!("  {DIM}Nothing new was written; deplyd list watchers lists them.{DIM:#}");
@@ -1575,12 +1596,13 @@ pub fn boot_entry_started(entry: &deplyd_core::startup::Entry) {
 
 pub fn startup_disabled(entry: &deplyd_core::startup::Entry) {
     println!();
-    println!("{OK}{} will not start at boot{OK:#}", entry.id);
+    let when = if entry.at_boot { "boot" } else { "login" };
+    println!("{OK}{} will not start at {when}{OK:#}", entry.id);
     println!();
-    println!("  {DIM}The file stays where it is; deplyd does not delete.{DIM:#}");
+    println!("  {DIM}It stays where it is; deplyd does not delete.{DIM:#}");
     println!("  {DIM}{}{DIM:#}", entry.os_file);
     println!("  {DIM}Remove it by hand if you want it gone for good, or run the watch{DIM:#}");
-    println!("  {DIM}with --at-startup again to turn it back on.{DIM:#}");
+    println!("  {DIM}with --at-{when} again to turn it back on.{DIM:#}");
     println!();
 }
 

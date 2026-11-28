@@ -9,8 +9,11 @@
 //! watcher's record or log from deplyd's own directory.
 //!
 //! [`version`] asks a server which commit it runs: a GET with no GitHub token.
+//!
+//! [`boot`] registers a watch to start at boot, and only when asked to.
 
 pub mod background;
+pub mod boot;
 pub mod credential;
 pub mod git;
 pub mod hook;

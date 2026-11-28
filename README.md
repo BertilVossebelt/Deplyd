@@ -63,7 +63,7 @@ deplyd status                     what each target is running, what is pending, 
        watch commit <ref>         the same, for any ref
        watch stop <id>            ask a background watcher to stop, at boot too
        watch restart <id>         restart background watchers
-       watch start <id>           start an at-startup watch now
+       watch start <id>           start an at-login or at-boot watch now
        watch log <id>             what a watcher last said
 
        list environments          environments that -E accepts
@@ -133,7 +133,8 @@ deplyd watch --every 5m --json        # one JSON object per line, per event
 | `--every <duration>`  | how often to look, default 60s, floor 10s    |
 | `--for <duration>`    | stop after this long                         |
 | `-B, --background`    | let go of the terminal and keep watching     |
-| `--at-startup`        | and again when the machine starts            |
+| `--at-login`          | and again when you log in                    |
+| `--at-boot`           | and again when the machine starts, for servers |
 
 ### In the background
 
@@ -154,19 +155,19 @@ A watcher keeps running the version it started with. `deplyd watch restart`
 stops every running watcher and starts it again on the installed version, or just
 one when you give its id. The installer does this for you after an update.
 
-### At startup
+### At login
 
-`--at-startup` also writes the watch into wherever this machine looks at login.
+`--at-login` also writes the watch into wherever this machine looks at login.
 It implies `--background`.
 
 ```bash
-deplyd watch --at-startup -E production
-deplyd list watchers            # marks it "at startup"
+deplyd watch --at-login -E production
+deplyd list watchers            # marks it "at login"
 deplyd watch stop a1b2c3        # stops it, and stops it coming back
-deplyd watch start d4e5f6       # start it now, without waiting for the next boot
+deplyd watch start d4e5f6       # start it now, without waiting for the next login
 ```
 
-While one is not running, `list watchers` shows it as "next boot", with the id
+While one is not running, `list watchers` shows it as "next login", with the id
 `watch start` takes.
 
 | Platform |                                                                                     |
@@ -175,10 +176,33 @@ While one is not running, `list watchers` shows it as "next boot", with the id
 | macOS    | a LaunchAgent plist in `~/Library/LaunchAgents`                                     |
 | Linux    | a systemd user unit in `~/.config/systemd/user`                                     |
 
-Until the machine has started it, it shows as waiting for the next boot.
-Stopping it also keeps it from starting at boot, but leaves the file in place
+Stopping it also keeps it from starting at login, but leaves the file in place
 and names the path if you want to remove it yourself. Running the watch with
-`--at-startup` again turns it back on.
+`--at-login` again turns it back on.
+
+### At boot, on a server
+
+`--at-boot` starts the watch when the machine starts, whether anyone logs in or
+not. Together with a hook, a server can announce every deploy. It runs as the
+account that asked for it, so register the hooks as that account too.
+
+```bash
+deplyd hooks add ./example-hooks/slack.sh
+deplyd watch --at-boot --anyone -E staging --every 5m
+deplyd watch --at-boot --anyone -E production --every 5m
+```
+
+A watcher looks at one environment, so each one gets its own.
+
+| Platform |                                                                                     |
+|----------|-------------------------------------------------------------------------------------|
+| Windows  | a scheduled task that starts at boot; needs an elevated shell                       |
+| macOS    | not offered                                                                         |
+| Linux    | the same systemd user unit, with `loginctl enable-linger` so it starts without a login |
+
+On Windows the task stores no password, so Windows keeps no sign-in for it. It
+cannot read what `gh` keeps in the Credential Manager. Set `GITHUB_TOKEN` as a
+user environment variable instead, and the hook's own variables the same way.
 
 Every look costs API requests, more of them the more deploy workflows a repo has, out
 of an hourly allowance shared with `gh`. So be careful not to run it too fast for
@@ -209,10 +233,15 @@ deplyd hooks remove ./notify.sh
 | `title`       | the run's or the change's title                                        |
 | `url`         | where to go and look                                                   |
 | `author`      | who wrote the change, absent for a deploy                              |
+| `actor`       | who started the deploy run, absent for a change                        |
+| `finishedAt`  | when the deploy finished, absent while it runs and for a change        |
+| `targets`     | `deploy.succeeded` only: what it brought, shaped as `status run --json` |
 
 There are working examples in [example-hooks/](example-hooks/): a desktop
 notification for Windows, macOS and Linux, each landing in the notification
-centre rather than a dialog box.
+centre rather than a dialog box, and a Slack message per deploy with what it
+brought. [example-hooks/README.md](example-hooks/README.md#slack) sets up the
+Slack app.
 
 ```bash
 deplyd hooks add ./example-hooks/notify.sh
@@ -372,8 +401,8 @@ These are kept to a minimum and never change your remote repository. The excepti
 - `git fetch`, which updates your own remote-tracking refs. This is necessary for accurate reporting.
 - its own files in your config directory - settings, watcher records and their
   logs, old ones tidied away - or `.deplyd.json` in the repo if you put one there
-- one file in this machine's startup folder, and only if you ask for it with
-  `--at-startup`. The only thing it writes outside its own directory
+- one file in this machine's startup folder, or a scheduled task, and only if
+  you ask for it with `--at-login` or `--at-boot`. The only thing it writes outside its own directory
 ## Limitations
 
 - Deploys outside GitHub Actions are invisible. There is no run to read.

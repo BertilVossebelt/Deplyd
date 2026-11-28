@@ -236,7 +236,7 @@ pub fn target_reports(context: &Context, targets: &TargetSet) -> Vec<TargetRepor
         .collect()
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeReport {
     pub label: String,
@@ -244,6 +244,9 @@ pub struct ChangeReport {
     pub id: String,
     pub title: String,
     pub commit: String,
+    /// The pull request, or the commit when there is none. Empty when the
+    /// repository's web address is unknown.
+    pub url: String,
     pub reverted: bool,
 }
 
@@ -265,7 +268,7 @@ pub struct RunJson {
     pub targets: Vec<RunTargetJson>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunTargetJson {
     pub label: String,

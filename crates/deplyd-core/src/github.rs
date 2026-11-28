@@ -36,6 +36,12 @@ pub struct Run {
     /// The number GitHub shows after the name. Counts per workflow.
     #[serde(default)]
     pub run_number: u64,
+    /// Who started the run, or re-ran it.
+    #[serde(default)]
+    pub triggering_actor: Option<Actor>,
+    /// When the run last changed, which for a finished run is when it finished.
+    #[serde(default)]
+    pub updated_at: String,
 
     /// Filled in by deplyd, not by GitHub: which workflow file this run came from.
     #[serde(skip)]
@@ -46,7 +52,19 @@ pub struct Run {
     pub needs_log: bool,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct Actor {
+    pub login: String,
+}
+
 impl Run {
+    pub fn actor(&self) -> String {
+        self.triggering_actor
+            .as_ref()
+            .map(|actor| actor.login.clone())
+            .unwrap_or_default()
+    }
+
     pub fn succeeded(&self) -> bool {
         self.conclusion.as_deref() == Some("success")
     }
