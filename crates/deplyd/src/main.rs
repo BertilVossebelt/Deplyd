@@ -1198,10 +1198,13 @@ fn watch_loop(
         // A look that could not read is neither news nor a baseline.
         if look_was_whole(github) {
             if let Some(before) = &previous {
+                // Read every look, so hooks added or removed since the watcher
+                // started count too.
+                let hooks = Settings::load().hooks;
                 for mut event in
                     deplyd_core::watch::changes(before, &snapshot, &context.environment)
                 {
-                    let wanted = options.json || !context.settings.hooks.is_empty();
+                    let wanted = options.json || !hooks.is_empty();
                     if wanted && event.kind == deplyd_core::watch::Kind::DeploySucceeded {
                         event.targets =
                             what_run_brought(context, repo, github, cache, web, &runs, &event.id);
@@ -1211,11 +1214,11 @@ fn watch_loop(
                     // After the event is printed, so what deplyd saw is on
                     // screen whatever the hooks do with it. A hook that fails is
                     // a notification, not a step the deploy depends on.
-                    if !context.settings.hooks.is_empty() {
+                    if !hooks.is_empty() {
                         let payload = serde_json::to_string(&event).unwrap_or_default();
                         let mut failed = Vec::new();
 
-                        for path in &context.settings.hooks {
+                        for path in &hooks {
                             let (path, outcome) = run_one_hook(path, &payload);
                             if outcome.is_err() {
                                 failed.push((path, outcome));

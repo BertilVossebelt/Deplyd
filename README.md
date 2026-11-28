@@ -214,7 +214,7 @@ deplyd hooks remove ./notify.sh
 including the Slack app.
 
 A hook gets 30 seconds, then it is stopped. One that fails is reported and the
-watch carries on.
+watch carries on. Running watchers pick up hooks you add or remove later.
 
 ## In a script
 
