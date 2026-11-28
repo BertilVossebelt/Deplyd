@@ -2,13 +2,14 @@
 
 _Is my pull request deployed?_
 
-Deplyd answers that for any repo that deploys through GitHub Actions. It names the
-commit each environment was last deployed from and tells you which of your changes are
-in it.
-
-GitHub's deployments page shows one row per deploy run with one commit title. 
+GitHub's deployments page shows one row per deploy run with one commit title.
 It never shows which commits went out, so answering this by hand means opening runs,
-reading logs, and comparing SHAs. This does that for you.
+reading logs, and comparing SHAs.
+
+Deplyd does that for you. It names the commit each environment was last deployed
+from and tells you which of your changes are in it. It works for any repo that
+deploys through GitHub Actions or GitHub Deployments, which is where services like
+Vercel and Netlify record their deploys.
 
 Built for the case where you cannot change anything: no access to the servers, no
 authority over the deploy workflows, no pipeline step you are allowed to add. It
@@ -37,26 +38,25 @@ Requires Rust 1.98 or newer.
 
 ```bash
 git clone https://github.com/BertilVossebelt/Deplyd.git
-cd deplyd && cargo install --path crates/deplyd
+cd Deplyd && cargo install --path crates/deplyd
 ```
 
-Then open a new terminal and run `dp status` from inside any repo.
+Then open a new terminal and run `deplyd status` from inside any repo. `dp` is the
+same binary under a shorter name, so `dp status` works too.
 
-`dp update` and `dp uninstall` tell you how to do those. If you built from source, sign
-in with `gh auth login` and add completion with `deplyd completions <shell>`.
+If you built from source, sign in with `gh auth login` and add completion with
+`deplyd completions <shell>`.
 
 ## Usage
 
-Run it from inside any repo.
-
-Most verbs take a second word. The first says what you want, the second says
-what about.
+Deplyd reports per target: one thing a deploy ships, usually one job in a deploy
+workflow, like `deploy-api`. An environment can have several targets.
 
 ```
 deplyd status                     what each target is running, what is pending, and your changes in it
        status pr <number>         is that pull request live?
        status commit <ref>        is that commit live? any ref, HEAD included
-       status run <id>            what that deploy run brought, per target
+       status run <id>            what that deploy run or deployment brought, per target
 
        watch                      deploys and changes going live, as they happen
        watch pr <number>          the same, until that pull request is live
@@ -67,7 +67,7 @@ deplyd status                     what each target is running, what is pending, 
        watch log <id>             what a watcher last said
 
        list environments          environments that -E accepts
-       list runs                  recent deploy runs, with their IDs
+       list runs                  recent deploy runs and deployments, with their IDs
        list authors               names that -A accepts
        list watchers              what is watching in the background
        list hooks                 scripts a watcher kicks
@@ -92,10 +92,10 @@ deplyd status                     what each target is running, what is pending, 
        update                     whether a newer release is out
        uninstall                  how to remove it from this machine
 ```
-`dp` is the same binary under a shorter name. Each word shortens as long as it stays
-unambiguous, so commands like `dp li env` or even `dp s p 412 -E s` work.
+Each word shortens as long as it stays unambiguous, so with `dp` commands like
+`dp li env` or even `dp s p 412 -E s` work.
 
-Every verb offers only the options it acts on, so `deplyd <verb> --help` is the
+Every command offers only the options it acts on, so `deplyd <command> --help` is the
 short list that applies to it.
 
 | Option                    | Taken by                                                                     |
@@ -110,10 +110,6 @@ short list that applies to it.
 | `--repo-path <path>`      | anything that opens a repo, default the cwd                                  |
 | `-F, --force`             | `config init`, to rewrite a file that exists                                 |
 | `-h, --help`              | anything; on `status` and `watch` it also explains the terms the report uses |
-| `-V, --version`           | which deplyd this is                                                         |
-
-When `--depth` stops a target early the count reads `355+`, so a ceiling is never shown
-as a total.
 
 ## Watching
 
@@ -148,13 +144,6 @@ deplyd watch log a1b2c3         # what one last said
 deplyd watch stop a1b2c3        # ask it to stop
 ```
 
-Stopping takes up to one interval: a watcher notices on its next look. Finished
-ones stay in the list, so `deplyd watch log` still works afterwards.
-
-A watcher keeps running the version it started with. `deplyd watch restart`
-stops every running watcher and starts it again on the installed version, or just
-one when you give its id. The installer does this for you after an update.
-
 ### At login
 
 `--at-login` also writes the watch into wherever this machine looks at login.
@@ -167,24 +156,11 @@ deplyd watch stop a1b2c3        # stops it, and stops it coming back
 deplyd watch start d4e5f6       # start it now, without waiting for the next login
 ```
 
-While one is not running, `list watchers` shows it as "next login", with the id
-`watch start` takes.
-
-| Platform |                                                                                     |
-|----------|-------------------------------------------------------------------------------------|
-| Windows  | a `.cmd` in the Startup folder                                                      |
-| macOS    | a LaunchAgent plist in `~/Library/LaunchAgents`                                     |
-| Linux    | a systemd user unit in `~/.config/systemd/user`                                     |
-
-Stopping it also keeps it from starting at login, but leaves the file in place
-and names the path if you want to remove it yourself. Running the watch with
-`--at-login` again turns it back on.
-
 ### At boot, on a server
 
 `--at-boot` starts the watch when the machine starts, whether anyone logs in or
-not. Together with a hook, a server can announce every deploy. It runs as the
-account that asked for it, so register the hooks as that account too.
+not. Together with a hook, a server can announce every deploy. It runs under, and
+uses the hooks of, the user account that set it up.
 
 ```bash
 deplyd hooks add ./example-hooks/slack.sh
@@ -192,25 +168,15 @@ deplyd watch --at-boot --anyone -E staging --every 5m
 deplyd watch --at-boot --anyone -E production --every 5m
 ```
 
-A watcher looks at one environment, so each one gets its own.
+A watcher looks at one environment, so each one gets its own. On Windows,
+`--at-boot` needs an elevated shell. macOS is not supported.
 
-| Platform |                                                                                     |
-|----------|-------------------------------------------------------------------------------------|
-| Windows  | a scheduled task that starts at boot; needs an elevated shell                       |
-| macOS    | not offered                                                                         |
-| Linux    | the same systemd user unit, with `loginctl enable-linger` so it starts without a login |
+On Windows the task cannot read what `gh` keeps in the Credential Manager. Set
+`GITHUB_TOKEN` as a user environment variable instead, and the hook's own variables
+the same way.
 
-On Windows the task stores no password, so Windows keeps no sign-in for it. It
-cannot read what `gh` keeps in the Credential Manager. Set `GITHUB_TOKEN` as a
-user environment variable instead, and the hook's own variables the same way.
-
-Every look costs API requests, more of them the more deploy workflows a repo has, out
-of an hourly allowance shared with `gh`. So be careful not to run it too fast for
-too long. Especially if you have a lot of deploy workflows.
-
-`deplyd quota` shows what is left and when it refills. GitHub reports that
-differently depending on what you ask, so the figure is the lowest of what it
-said - a floor, not a count. When it runs out, deplyd says so and stops.
+When GitHub's hourly allowance of API requests runs out, a watcher waits for the
+refill. `deplyd quota` shows what is left.
 
 ## Hooks
 
@@ -237,15 +203,15 @@ deplyd hooks remove ./notify.sh
 | `finishedAt`  | when the deploy finished, absent while it runs and for a change        |
 | `targets`     | `deploy.succeeded` only: what it brought, shaped as `status run --json` |
 
-There are working examples in [example-hooks/](example-hooks/): a desktop
-notification for Windows, macOS and Linux, each landing in the notification
-centre rather than a dialog box, and a Slack message per deploy with what it
-brought. [example-hooks/README.md](example-hooks/README.md#slack) sets up the
-Slack app.
+[example-hooks/](example-hooks/) has working examples to copy:
 
-```bash
-deplyd hooks add ./example-hooks/notify.sh
-```
+| Script                     |                                                       |
+|----------------------------|-------------------------------------------------------|
+| `notify.ps1`, `notify.sh`  | a desktop notification on Windows, macOS or Linux     |
+| `slack.ps1`, `slack.sh`    | a Slack message per deploy, with what it brought      |
+
+[example-hooks/README.md](example-hooks/README.md) explains how to set them up,
+including the Slack app.
 
 A hook gets 30 seconds, then it is stopped. One that fails is reported and the
 watch carries on.
@@ -263,19 +229,15 @@ deplyd status pr 412 -E production
 |------|--------------------------------------------------------------|
 | `0`  | deployed, and every server confirms it: `VERIFIED`           |
 | `1`  | deployed, on evidence with nothing shaky about it            |
+| `2`  | could not run                                                |
 | `3`  | not deployed, including a change no target covers            |
 | `4`  | reverted                                                     |
 | `5`  | not merged                                                   |
 | `6`  | no such pull request, or no access to it                     |
 | `7`  | deployed, but a target is `UNCERTAIN`: read the report first |
-| `2`  | could not run                                                |
 
-`7` means the change is in the deployed commit, but a newer deploy did not complete,
-the commit could not be read reliably, or the server runs another commit. Accept `0`
-and `1` to be strict, or only `0` when every target is in `verify`.
-
-`watch` exits on the same codes. While a server still runs the old commit, it keeps
-waiting.
+Accept `0` and `1` to be strict, or only `0` when every target is in `verify`.
+`watch` exits on the same codes.
 
 `--json` prints one document and nothing else. `deplyd status --json` lists every target
 and change, and exits `0` whenever it could answer at all.
@@ -306,18 +268,44 @@ Per change:
 | `NOT MERGED`                   | still open, or closed without merging                                       |
 | `NOT COVERED`                  | it changed no path any target covers                                        |
 
-`DEPLYD` means the code was built and the deploy ran to completion. Nothing outside the
-server can prove the process actually cycled. If the server tells which commit it runs,
-set `verify` and deplyd asks it: a match is `VERIFIED`. If the server cannot be asked,
-the target stays `DEPLYD`.
+Nothing outside the server can prove the process actually restarted. If the server
+tells which commit it runs, set `verify` and a match becomes `VERIFIED`.
+
+## Deploys outside Actions
+
+Services like Vercel deploy without a workflow, but record each deploy on GitHub as
+a deployment. Deplyd reads these as deploys, so everything works the same as for
+Actions. A repository with no deploy workflows needs no setup.
+
+```
+$ deplyd status -E production
+
+production  -  3 targets
+
+  STOREFRONT  everything
+  + DEPLYD     b5357988f  2026-11-27 15:05  Round cutout corners in the render (#6371)
+    deployment 8111717504
+```
+
+Each GitHub environment becomes a target. The part before the dash is the
+environment and the part after it is the label, so `Production – storefront`
+shows up as `STOREFRONT` under `-E production`.
+
+If a repository has both deploy workflows and deployments, list the deployment
+environments in `.deplyd.json`:
+
+```json
+{
+  "deployments": ["Production – web", "Preview – web"]
+}
+```
 
 ## Adapting it to your repo
 
 GitHub Actions is flexible enough that detection will not always land. `deplyd config`
 shows what it concluded; `deplyd config init` writes that out as a file you can
-correct. Every
-key is optional. Move it to the repo root as `.deplyd.json` and commit it to share the
-fixes.
+correct. Every key is optional. Move it to the repo root as `.deplyd.json` and commit
+it to share the fixes.
 
 ```json
 {
@@ -359,10 +347,21 @@ fixes.
 | `ignoreJobs`                    | a job showing up as a target that should not                                |
 | `targetJobs`                    | a job that should be a target and is not                                    |
 | `scopes`                        | which paths a target covers. Keyed by the label reported                    |
-| `syncBranches`                  | a squash-merged pull request from one of these branches, like `main` into `staging`, showing up as a change. Costs one GitHub request per pull request, once |
-| `groupMergedCommits`            | each commit of a pull request merged with a merge commit showing up as its own row. `true` shows one row per pull request. Costs one git call per merge, once |
-| `deployments`                   | deploys made outside Actions, like Vercel's, being left out. GitHub Deployment environments whose deployments count as deploys too |
-| `verify`                        | no proof that the server runs the deployed commit. `url` is asked with a GET on every look. `field` is a dotted path to the commit in a JSON answer; without it the whole answer is read. The commit may sit inside other text, like `0.2.829+b23de9a393`, and may be short. Without `environment` or `target` it applies to all of them. The first match wins |
+| `syncBranches`                  | a sync between branches, like `main` into `staging`, showing up as a change |
+| `groupMergedCommits`            | each commit of a merged pull request showing up as its own row              |
+| `deployments`                   | deploys made outside Actions, like Vercel's, being left out                 |
+| `verify`                        | no proof that the server runs the deployed commit                           |
+
+`syncBranches` lists branches whose squash-merged pull requests are syncs, not changes.
+It costs one GitHub request per pull request, once.
+
+`groupMergedCommits: true` shows one row per pull request merged with a merge commit.
+It costs one git call per merge, once.
+
+`verify` names a version endpoint per target. `url` gets a GET on every look. `field`
+is a dotted path to the commit in a JSON answer; without it the whole answer is read.
+The commit may sit inside other text, like `0.2.829+b23de9a393`, and may be short.
+Without `environment` or `target` an entry applies to all of them. The first match wins.
 
 ### What detection looks for
 
@@ -371,52 +370,41 @@ fixes.
 | a deploy workflow   | the filename or `name:` contains `deploy`, `release`, `publish`, `ship` or `cd`; or a job declares an `environment:`; or a step uses a known deploy action or runs an applying command |
 | an environment      | the name appears in the filename, in a job's `environment:`, or in a `workflow_dispatch` choice input                                                                                  |
 | a target            | a job that ships: it declares an `environment:`, runs a known deploy or publish step, or hands off to another workflow                                                                 |
-| that, more loosely  | if no job in the workflow looks like it ships: any job that is not plumbing, with at least three steps                                                                                 |
 | that target's scope | the job's `defaults.run.working-directory`; or a directory all its steps agree on; or the workflow's own `paths:` trigger filter                                                       |
 
 A job's name becomes its label, so `deploy-api` reports as `API`. Environments are
 optional: a repo with one `deploy.yml` and none at all works.
 
-### Deploys outside Actions
-
-Vercel and similar services deploy without a workflow, and record each deploy on
-GitHub as a deployment, with its commit. When a repository has no deploy workflow,
-deplyd reads those instead. Each environment becomes a target, labelled by the
-part after the dash, so `Production – storefront` reports as `STOREFRONT` under
-`-E production`. In a repository that has deploy workflows too, name the
-environments in `deployments`.
-
-A deployment names its commit itself, so there is no log to read. It shows in
-`list runs` as a deployment, and `status run` takes its ID.
-
 ## Read-only
 
-Deplyd never writes to GitHub and never changes your code. The dangerous operations do not exist rather than being refused: every git call names
-a verb from a fixed set with no `push` and no `checkout`, and every GitHub request is
-one of a few GET routes with no method to set. A `verify` address gets a plain GET, without your GitHub token. Because a compiled binary cannot audit
-the source it came from, every run exercises its own refusal paths first, and a build
-whose guard has been weakened refuses to read a repository at all. This stops accidents, not someone determined to get around them.
-
+Deplyd never writes to GitHub and never changes your code. Git commands come from a
+fixed list without `push` or `checkout`, and GitHub is only read with GET requests.
+A `verify` address gets a GET without your GitHub token. Every run tests these
+guards first, and refuses to start if they fail. This stops accidents, not someone
+determined to get around them.
 
 ```
 $ deplyd check
 
-  git verbs           PASS  13 allowed, none of them write
+deplyd read-only self-check
+
+  git verbs           PASS  13 allowed, none of them write: rev-parse, rev-list, log, show, merge-base, shortlog, cat-file, diff, status, cherry, ls-files, config, fetch
   write refusals      PASS  8 of 8 refused
   reads still work    PASS  5 of 5 allowed
   github routes       PASS  7 routes, all GET, all inside the repo
-  version address      PASS  GET only, http or https, no GitHub token
-  hooks               none registered, so nothing else is ever started
+  version address     PASS  GET only, http or https, no GitHub token
 ```
 
-Deplyd does need access to some write operations for its functionality. 
-These are kept to a minimum and never change your remote repository. The exceptions are:
+The rest of its output lists where it writes. That is only on your own machine:
 
-- `git fetch`, which updates your own remote-tracking refs. This is necessary for accurate reporting.
-- its own files in your config directory - settings, watcher records and their
-  logs, old ones tidied away - or `.deplyd.json` in the repo if you put one there
-- one file in this machine's startup folder, or a scheduled task, and only if
-  you ask for it with `--at-login` or `--at-boot`. The only thing it writes outside its own directory
+- `git fetch` updates your own remote-tracking refs, so the report is accurate.
+  It sends nothing and cannot change a remote.
+- its own files in your config directory: settings, watcher records and their
+  logs, with old ones tidied away.
+- `.deplyd.json` in the repo, but only when you put it there yourself.
+- one file in this machine's startup folder, or a scheduled task, but only when
+  you ask for it with `--at-login` or `--at-boot`.
+
 ## Limitations
 
 - Deploys outside GitHub Actions are seen only through GitHub Deployments. A service
@@ -438,16 +426,15 @@ terminal only. Nothing is written to your profile or rc file.
 . ./dev-install.sh        # . .\dev-install.ps1 on Windows
 ```
 
-The dot matters: a script cannot change the PATH of the shell that ran it. Each takes
-`--release`, `--persist` and `--revert`, spelled `-Release`, `-Persist` and `-Revert` in
-PowerShell. `--persist` installs for real, which is what testing the uninstaller needs.
+Each takes `--release`, `--persist` and `--revert` (`-Release`, `-Persist` and
+`-Revert` in PowerShell). `--persist` installs for real, which is what testing the
+uninstaller needs.
 
 ```bash
 cargo test
 ```
 
-No GitHub account or network needed: fixture repositories are built with
-`GIT_ALLOW_PROTOCOL=file`, so git itself refuses ssh and https.
+The tests need no GitHub account or network.
 
 Cutting a release is in [RELEASING.md](RELEASING.md).
 
@@ -456,7 +443,4 @@ Cutting a release is in [RELEASING.md](RELEASING.md).
 MIT, copyright Bertil Vossebelt.
 
 Provided as-is, with no warranty and no obligation on me to maintain or support it.
-
-It is built to read only, and proves that about itself on every run. That is a guard,
-not a guarantee. Deciding whether it is safe to point at your repositories is your call,
-and whatever happens as a result is your responsibility.
+Deciding whether it is safe to point at your repositories is your call.
