@@ -111,6 +111,18 @@ pub struct PullRequestTargetReport {
     pub copy: Option<CopyReport>,
     pub reverts: Vec<CommitReport>,
     pub changed_after: Vec<CommitReport>,
+    /// The deploy before this one, when it had the change and this one does not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub was_live: Option<WasLiveReport>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WasLiveReport {
+    pub run_id: u64,
+    pub run_url: String,
+    pub commit: String,
+    pub deployed_at: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -466,6 +478,7 @@ fn target_verdict(
         copy: None,
         reverts: Vec::new(),
         changed_after: Vec::new(),
+        was_live: None,
     };
 
     if !repo.is_ancestor(commit, &target.sha) {

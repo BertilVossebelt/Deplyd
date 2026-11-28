@@ -371,6 +371,70 @@ fn a_run_that_is_not_among_the_recent_ones_is_refused_clearly() {
 }
 
 #[test]
+fn a_change_a_later_deploy_rolled_back_says_it_was_live() {
+    let world = deployed_twice();
+    let unwrap = |runs: &str| {
+        runs.trim_start_matches("{\"workflow_runs\":[")
+            .trim_end_matches("]}")
+            .to_string()
+    };
+    let runs = [
+        runs_json(502, &world.deployed_sha).replace("2026-09-24", "2026-09-26"),
+        runs_json(501, &world.after).replace("2026-09-24", "2026-09-25"),
+        runs_json(500, &world.deployed_sha),
+    ];
+    let all: Vec<String> = runs.iter().map(|run| unwrap(run)).collect();
+    let listing = format!("{{\"workflow_runs\":[{}]}}", all.join(","));
+    world
+        .sandbox
+        .stub("runs-deploy-production.yml.json", &listing);
+    world
+        .sandbox
+        .stub("jobs-502.json", &jobs_json(9002, "deploy-api", &[]));
+
+    let (output, code) = world
+        .sandbox
+        .deplyd_stubbed(&["status", "commit", &world.after]);
+
+    assert!(
+        output.contains("NOT DEPLYD"),
+        "got:
+{output}"
+    );
+    assert!(
+        output.contains("was live"),
+        "got:
+{output}"
+    );
+    assert!(
+        output.contains("by run 501"),
+        "got:
+{output}"
+    );
+    assert_eq!(code, 3);
+}
+
+#[test]
+fn a_change_never_deployed_does_not_say_it_was_live() {
+    let world = deployed(&[]);
+    let (output, code) = world
+        .sandbox
+        .deplyd_stubbed(&["status", "commit", &world.after]);
+
+    assert!(
+        output.contains("NOT DEPLYD"),
+        "got:
+{output}"
+    );
+    assert!(
+        !output.contains("was live"),
+        "got:
+{output}"
+    );
+    assert_eq!(code, 3);
+}
+
+#[test]
 fn recent_runs_are_listed_newest_first() {
     let world = deployed_twice();
     let (output, code) = world.sandbox.deplyd_stubbed(&["list", "runs"]);

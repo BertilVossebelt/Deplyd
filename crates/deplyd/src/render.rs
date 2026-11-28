@@ -753,6 +753,19 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
                 "  {BOLD}{:<width$}{BOLD:#}  {BAD}{} {:<verdict$}{BAD:#} {DIM}deployed {linked}{DIM:#}",
                 entry.label, mark.bad, "NOT DEPLYD"
             );
+            if let Some(was_live) = &entry.was_live {
+                let short: String = was_live.commit.chars().take(7).collect();
+                let commit = term::link(&short, &web.commit(&was_live.commit));
+                let run = term::link(&was_live.run_id.to_string(), &was_live.run_url);
+                let when =
+                    deplyd_core::when::local_minute(&was_live.deployed_at).unwrap_or_default();
+                println!(
+                    "  {:<width$}  {WARN}{:<gap$} in {commit} by run {run} on {when}, rolled back since{WARN:#}",
+                    "",
+                    "was live",
+                    gap = verdict + 2
+                );
+            }
         }
         TargetStatus::DeplydAsCopy => {
             let Some(copy) = &entry.copy else { return };
