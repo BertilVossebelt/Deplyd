@@ -194,20 +194,21 @@ fn environment_reads_the_same_written_either_way() {
 }
 
 #[test]
-fn refuses_anchors_rather_than_guessing() {
-    let error = parse("defaults: &base\n  run:\n    working-directory: services/api\n")
-        .expect_err("an anchor should be refused");
-    assert!(error.reason.contains("anchor"), "got: {error}");
-    assert_eq!(error.line, 1);
+fn an_alias_repeats_what_its_anchor_named() {
+    let node =
+        parse("defaults: &base\n  run:\n    working-directory: services/api\nagain: *base\n")
+            .expect("anchors are read");
+    assert_eq!(
+        node.get_str(&["again", "run", "working-directory"]),
+        Some("services/api")
+    );
 }
 
 #[test]
-fn refuses_aliases_rather_than_guessing() {
-    let error = parse("a: &x 1\nb: *x\n").expect_err("an alias should be refused");
-    assert!(
-        error.reason.contains("anchor") || error.reason.contains("alias"),
-        "got: {error}"
-    );
+fn an_alias_to_no_anchor_is_refused() {
+    let error = parse("a: 1\nb: *missing\n").expect_err("an unknown alias should be refused");
+    assert!(error.reason.contains("anchor"), "got: {error}");
+    assert_eq!(error.line, 2);
 }
 
 #[test]
@@ -218,8 +219,39 @@ fn refuses_a_second_document() {
 
 #[test]
 fn an_error_names_the_line() {
-    let error = parse("jobs:\n  deploy:\n    environment: &shared\n").expect_err("refused");
+    let error = parse("jobs:\n  deploy:\n    environment: !!str prod\n").expect_err("refused");
     assert_eq!(error.line, 3, "should point at the offending line");
+}
+
+#[test]
+fn tag_and_key_markers_inside_text_are_text() {
+    let doc = parse("name: Ready? Go\nrun: echo \"done!!\"\n").expect("plain text should parse");
+    assert_eq!(doc.get_str(&["name"]), Some("Ready? Go"));
+    assert_eq!(doc.get_str(&["run"]), Some("echo \"done!!\""));
+}
+
+#[test]
+fn refuses_a_tag_and_a_complex_key_where_they_are_syntax() {
+    let tag = parse("name: !!str deploy\n").expect_err("a tag should be refused");
+    assert!(tag.reason.contains("tag"), "got: {tag}");
+
+    let key = parse("? complex\n: value\n").expect_err("a complex key should be refused");
+    assert!(key.reason.contains("complex"), "got: {key}");
+}
+
+#[test]
+fn a_document_marker_inside_a_block_scalar_is_text() {
+    let doc = parse("run: |\n  echo start\n  ---\n  echo end\nname: after\n")
+        .expect("a line of dashes inside a run block should parse");
+    assert_eq!(doc.get_str(&["run"]), Some("echo start\n---\necho end"));
+    assert_eq!(doc.get_str(&["name"]), Some("after"));
+}
+
+#[test]
+fn deeply_nested_flow_collections_are_refused_not_overflowed() {
+    let nested = format!("on: {}{}\n", "[".repeat(10_000), "]".repeat(10_000));
+    let error = parse(&nested).expect_err("nesting this deep should be refused");
+    assert!(error.reason.contains("nested"), "got: {error}");
 }
 
 #[test]

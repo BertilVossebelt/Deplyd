@@ -64,25 +64,81 @@ case "${SHELL:-}" in
     *)      rc=""; shell="" ;;
 esac
 
+# Every edit goes through here. The rc is written in place, so a symlinked rc
+# stays a link, and the first edit ever keeps the original as .deplyd-bak.
+filter_rc() {
+    if [ ! -e "$rc.deplyd-bak" ]; then
+        cp -p "$rc" "$rc.deplyd-bak" || return 1
+    fi
+    "$@" < "$rc" > "$rc.deplyd-new" || { rm -f "$rc.deplyd-new"; return 1; }
+    cat "$rc.deplyd-new" > "$rc"
+    rm -f "$rc.deplyd-new"
+}
+
 strip_completions() {
     { [ -n "$rc" ] && [ -f "$rc" ]; } || return 0
     if grep -qF "$START" "$rc" 2>/dev/null; then
-        sed -i.deplyd-bak "/^$START\$/,/^$END\$/d" "$rc" && rm -f "$rc.deplyd-bak"
+        filter_rc sed "/^$START\$/,/^$END\$/d"
     fi
-    # An unmarked copy predates the markers and runs to the end of the file.
+    # An unmarked copy predates the markers. It starts with the dp alias or the
+    # first completer and ends with the first run of lines naming dp's completer,
+    # with the else and fi that go with them in bash and zsh.
     first=$(grep -nE '^(command -v dp >/dev/null|_deplyd\(\)|_dp\(\)|complete -c deplyd)' "$rc" 2>/dev/null |
         head -1 | cut -d: -f1)
-    if [ -n "$first" ]; then
-        head -n $((first - 1)) "$rc" > "$rc.deplyd-new" && mv "$rc.deplyd-new" "$rc"
-    fi
+    [ -n "$first" ] || return 0
+    last=$(awk -v first="$first" '
+        NR < first { next }
+        /(complete -F _dp |compdef _dp dp|complete -c dp )/ { last = NR; next }
+        last && /^[ \t]*(else|fi)[ \t]*$/ { last = NR; next }
+        last { exit }
+        END { if (last) print last }
+    ' "$rc")
+    [ -n "$last" ] || return 0
+    filter_rc awk -v first="$first" -v last="$last" 'NR < first || NR > last'
 }
 
 # Matched whole, so a PATH line written by hand is left alone.
+drop_path_lines() {
+    grep -vxF \
+        -e "export PATH=\"$INSTALL_DIR:\$PATH\"" \
+        -e "fish_add_path \"$INSTALL_DIR\"" \
+        -e "fish_add_path $INSTALL_DIR" || :
+}
+
 strip_path_line() {
     { [ -n "$rc" ] && [ -f "$rc" ]; } || return 0
-    { grep -vxF "export PATH=\"$INSTALL_DIR:\$PATH\"" "$rc" 2>/dev/null || :; } |
-        { grep -vxF "fish_add_path $INSTALL_DIR" || :; } > "$rc.deplyd-new"
-    mv "$rc.deplyd-new" "$rc"
+    filter_rc drop_path_lines
+}
+
+# The deplyd processes running from the install directory, a background watcher
+# most likely, as their pids.
+running_deplyd() {
+    ps -A -o pid= -o args= 2>/dev/null |
+        grep -F -e "$INSTALL_DIR/deplyd " -e "$INSTALL_DIR/dp " |
+        grep -v grep |
+        awk '{print $1}' |
+        tr '\n' ' ' || :
+}
+
+# What --at-login and --at-boot wrote, found by the records deplyd keeps of them.
+# deplyd does not delete, so the installer takes them back.
+remove_startup_entries() {
+    records="${XDG_CONFIG_HOME:-$HOME/.config}/deplyd/startup"
+    [ -d "$records" ] || return 0
+    for record in "$records"/*.json; do
+        [ -f "$record" ] || continue
+        id=$(basename "$record" .json)
+        for file in \
+            "$HOME/.config/systemd/user/default.target.wants/deplyd-$id.service" \
+            "$HOME/.config/systemd/user/deplyd-$id.service" \
+            "$HOME/Library/LaunchAgents/com.deplyd.$id.plist"; do
+            if [ -e "$file" ] || [ -L "$file" ]; then
+                rm -f "$file"
+                say "  startup    removed $file"
+            fi
+        done
+        rm -f "$record"
+    done
 }
 
 # --- uninstalling -----------------------------------------------------------
@@ -134,6 +190,14 @@ uninstall() {
     say ""
     say "Removing deplyd"
     say ""
+
+    running=$(running_deplyd)
+    if [ -n "$running" ]; then
+        fail "deplyd is still running (pid $running), most likely as a background watcher.
+Stop it first: deplyd list watchers, then deplyd watch stop <id>, and give it a moment to notice. Nothing was removed."
+    fi
+
+    remove_startup_entries
 
     if dp_is_ours; then
         rm -f "$INSTALL_DIR/dp"
@@ -328,6 +392,7 @@ tar -xzf "$WORK/$ARCHIVE" -C "$WORK"
 [ -f "$WORK/deplyd" ] || fail "The archive did not contain a deplyd binary."
 
 mkdir -p "$INSTALL_DIR"
+was_running=$(running_deplyd)
 mv "$WORK/deplyd" "$INSTALL_DIR/deplyd"
 chmod +x "$INSTALL_DIR/deplyd"
 
@@ -344,7 +409,9 @@ else
 fi
 
 # A watcher keeps running the old version, so it is started again on this one.
-"$INSTALL_DIR/deplyd" watch restart || true
+if [ -n "$was_running" ]; then
+    "$INSTALL_DIR/deplyd" watch restart || true
+fi
 
 # --- PATH -------------------------------------------------------------------
 
@@ -383,11 +450,14 @@ fi
 say ""
 if [ -n "${NEEDS_PATH:-}" ] && [ -n "$rc" ]; then
     if [ "$shell" = "fish" ]; then
-        printf '%s\n' "fish_add_path $INSTALL_DIR" >> "$rc"
+        printf '%s\n' "fish_add_path \"$INSTALL_DIR\"" >> "$rc"
     else
         printf '%s\n' "export PATH=\"$INSTALL_DIR:\$PATH\"" >> "$rc"
     fi
     say "  path       added to $rc"
+    say ""
+elif [ -n "${NEEDS_PATH:-}" ]; then
+    say "  path       not changed - unknown shell. Add $INSTALL_DIR to your PATH."
     say ""
 fi
 

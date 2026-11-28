@@ -1,7 +1,7 @@
 //! A GitHub made of files on disk, for testing the report without a network.
 //!
 //! `DEPLYD_STUB_DIR` answers the GitHub routes and version endpoints from files. It
-//! changes where answers come from, not what may be asked.
+//! changes where answers come from, not what may be asked. Release builds ignore it.
 
 use std::path::PathBuf;
 
@@ -17,6 +17,9 @@ pub struct FileTransport {
 impl FileTransport {
     /// Some only when the variable is set to a directory that exists.
     pub fn from_environment() -> Option<Self> {
+        if !cfg!(debug_assertions) {
+            return None;
+        }
         let directory = PathBuf::from(std::env::var_os(STUB_VARIABLE)?);
         directory.is_dir().then_some(Self { directory })
     }
@@ -47,6 +50,9 @@ pub struct FileProbe {
 
 impl FileProbe {
     pub fn from_environment() -> Option<Self> {
+        if !cfg!(debug_assertions) {
+            return None;
+        }
         let directory = PathBuf::from(std::env::var_os(STUB_VARIABLE)?);
         directory.is_dir().then_some(Self { directory })
     }

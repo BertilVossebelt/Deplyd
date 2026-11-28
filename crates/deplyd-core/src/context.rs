@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 
-use crate::detect::{DEFAULT_IGNORE_JOBS, WorkflowFacts, facts_from_str, token};
+use crate::detect::{DEFAULT_IGNORE_JOBS, WorkflowFacts, facts_from_str, segments};
 use crate::settings::{Override, OverrideLocation, Settings, VersionCheck, override_location};
 use crate::yaml::YamlError;
 
@@ -18,8 +18,11 @@ pub const ENVIRONMENT_ALIASES: &[(&str, &[&str])] = &[
     ("preview", &["preview", "sandbox"]),
 ];
 
+/// Words a workflow name may glue an environment to, as in `deployprod`.
+const GLUED_TO_ALIASES: &[&str] = &["deploy", "release", "publish", "ship"];
+
 /// `cd` as a whole word, so `cd.yml` and `ci-cd.yml` match but `cdn-purge` does not.
-pub const DEFAULT_DEPLOY_PATTERN: &str = r"deploy|release|publish|ship|\bcd\b";
+pub const DEFAULT_DEPLOY_PATTERN: &str = r"\b(deploy|release|publish|ship)|\bcd\b";
 
 #[derive(Debug)]
 pub enum ContextError {
@@ -180,8 +183,17 @@ impl Context {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) => {
+                    let unread = YamlError {
+                        line: 0,
+                        reason: format!("could not be read: {error}"),
+                        text: String::new(),
+                    };
+                    unreadable.push((name, unread));
+                    continue;
+                }
             };
             match facts_from_str(&name, &text) {
                 Ok(fact) => facts.push(fact),
@@ -196,8 +208,10 @@ impl Context {
             .and_then(|o| o.deploy_pattern.clone())
             .unwrap_or_else(|| DEFAULT_DEPLOY_PATTERN.to_string());
 
-        let matcher =
-            Regex::new(&deploy_pattern).map_err(|error| ContextError::BadDeployPattern {
+        let matcher = RegexBuilder::new(&deploy_pattern)
+            .case_insensitive(true)
+            .build()
+            .map_err(|error| ContextError::BadDeployPattern {
                 pattern: deploy_pattern.clone(),
                 reason: error.to_string(),
             })?;
@@ -205,7 +219,7 @@ impl Context {
         let mut deploy_workflows: Vec<usize> = facts
             .iter()
             .enumerate()
-            .filter(|(_, fact)| matcher.is_match(&format!("{} {}", fact.file, fact.name)))
+            .filter(|(_, fact)| names_a_deploy(&matcher, fact))
             .map(|(index, _)| index)
             .collect();
 
@@ -308,7 +322,7 @@ impl Context {
         for (canonical, aliases) in ENVIRONMENT_ALIASES {
             let hit = self
                 .deploy_facts()
-                .any(|fact| aliases.iter().any(|alias| fact.token.contains(alias)));
+                .any(|fact| names_an_alias(&workflow_words(fact), aliases));
             if hit {
                 add((*canonical).to_string(), &mut found);
             }
@@ -426,11 +440,11 @@ impl Context {
             }
         }
 
-        let aliases: Vec<String> = ENVIRONMENT_ALIASES
+        let own_name = [name];
+        let aliases: &[&str] = ENVIRONMENT_ALIASES
             .iter()
             .find(|(canonical, _)| *canonical == name)
-            .map(|(_, list)| list.iter().map(|a| (*a).to_string()).collect())
-            .unwrap_or_else(|| vec![name.to_string()]);
+            .map_or(&own_name, |(_, list)| *list);
 
         let mut matched: Vec<usize> = self
             .deploy_workflows
@@ -438,7 +452,7 @@ impl Context {
             .copied()
             .filter(|index| {
                 let fact = &self.facts[*index];
-                let by_name = aliases.iter().any(|alias| fact.token.contains(alias));
+                let by_name = names_an_alias(&workflow_words(fact), aliases);
                 let declared = fact
                     .declared_environments
                     .iter()
@@ -450,6 +464,22 @@ impl Context {
 
         matched.sort_by_key(|index| self.facts[*index].file.clone());
         matched
+    }
+
+    /// The names the deploy jobs declare for the chosen environment, as written.
+    /// GitHub files deployments under these, not under the folded name.
+    pub fn declared_environment_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        let declared = self
+            .environment_facts()
+            .flat_map(|fact| fact.declared_environments.iter())
+            .filter(|name| !name.contains("${{") && resolve_alias(name) == self.environment);
+        for name in declared {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
     }
 
     /// Deploy workflows that no detected environment claims, so no report covers them.
@@ -532,6 +562,16 @@ impl Context {
     }
 }
 
+/// Whether a workflow's file or name matches the deploy pattern, as written or
+/// split into words, so `auto_deploy.yml` and `autoDeploy` match too.
+fn names_a_deploy(matcher: &Regex, facts: &WorkflowFacts) -> bool {
+    let written = format!("{} {}", facts.file, facts.name);
+    let words = [segments(&facts.file), segments(&facts.name)]
+        .concat()
+        .join(" ");
+    matcher.is_match(&written) || matcher.is_match(&words)
+}
+
 /// Splits a deployment environment like "Production – opg-shop" into the kind
 /// of environment and what was deployed. Without a dash, both are the whole name.
 pub fn split_deployment_environment(name: &str) -> (&str, &str) {
@@ -546,13 +586,47 @@ pub fn split_deployment_environment(name: &str) -> (&str, &str) {
 /// Folds a declared environment name onto its canonical spelling, keeping its own
 /// name when it matches nothing known.
 pub fn resolve_alias(name: &str) -> String {
-    let token = token(name);
+    let words = segments(name);
     for (canonical, aliases) in ENVIRONMENT_ALIASES {
-        if aliases.iter().any(|alias| token.contains(alias)) {
+        if names_an_alias(&words, aliases) {
             return (*canonical).to_string();
         }
     }
     name.to_lowercase()
+}
+
+/// The words of a workflow's file name and title, plus what is left of a word glued
+/// to a deploy word, so `deployprod` also gives `prod`.
+fn workflow_words(fact: &WorkflowFacts) -> Vec<String> {
+    let mut words = segments(&format!("{} {}", fact.file, fact.name));
+    let unglued: Vec<String> = words.iter().filter_map(|word| unglue(word)).collect();
+    words.extend(unglued);
+    words
+}
+
+fn unglue(word: &str) -> Option<String> {
+    for keyword in GLUED_TO_ALIASES {
+        let rest = match word.strip_prefix(keyword) {
+            // deploytoprod -> prod
+            Some(rest) => rest.strip_prefix("to").unwrap_or(rest),
+            None => word.strip_suffix(keyword).unwrap_or_default(),
+        };
+        if !rest.is_empty() {
+            return Some(rest.to_string());
+        }
+    }
+    None
+}
+
+/// Whole words only: as substrings, "delivery" named live and "latest" named test.
+fn names_an_alias(words: &[String], aliases: &[&str]) -> bool {
+    aliases.iter().any(|alias| {
+        let wanted = segments(alias);
+        !wanted.is_empty()
+            && words
+                .windows(wanted.len())
+                .any(|run| run == wanted.as_slice())
+    })
 }
 
 #[cfg(test)]
@@ -573,5 +647,53 @@ mod deployment_environment_tests {
             split_deployment_environment("staging"),
             ("staging", "staging")
         );
+    }
+
+    #[test]
+    fn an_alias_inside_a_longer_word_is_not_that_environment() {
+        assert_eq!(resolve_alias("delivery"), "delivery");
+        assert_eq!(resolve_alias("latest"), "latest");
+        assert_eq!(resolve_alias("evaluation"), "evaluation");
+        assert_eq!(resolve_alias("devops-tools"), "devops-tools");
+        assert_eq!(resolve_alias("product"), "product");
+    }
+
+    #[test]
+    fn an_alias_as_a_word_of_its_own_still_folds() {
+        assert_eq!(resolve_alias("production-api"), "production");
+        assert_eq!(resolve_alias("prod"), "production");
+        assert_eq!(resolve_alias("eu_live"), "production");
+        assert_eq!(resolve_alias("Test"), "test");
+        assert_eq!(resolve_alias("uatWeb"), "acceptance");
+        assert_eq!(resolve_alias("dev"), "development");
+    }
+}
+
+#[cfg(test)]
+mod workflow_name_tests {
+    use super::{names_an_alias, segments, unglue};
+
+    #[test]
+    fn an_alias_glued_to_a_deploy_word_still_matches() {
+        assert_eq!(unglue("deployprod").as_deref(), Some("prod"));
+        assert_eq!(unglue("deploytostaging").as_deref(), Some("staging"));
+        assert_eq!(unglue("livereleases"), None);
+        assert_eq!(unglue("prodrelease").as_deref(), Some("prod"));
+        assert_eq!(unglue("deploy"), None);
+        assert_eq!(unglue("delivery"), None);
+    }
+
+    #[test]
+    fn a_workflow_name_matches_an_alias_by_whole_words() {
+        let words = segments("deploy-latest.yml Deploy latest");
+        assert!(!names_an_alias(&words, &["test", "qa"]));
+
+        let words = segments("deploy-test.yml Deploy test");
+        assert!(names_an_alias(&words, &["test", "qa"]));
+
+        // A name of several words matches as a run of them.
+        let words = segments("deploy-eu-west.yml Deploy");
+        assert!(names_an_alias(&words, &["eu-west"]));
+        assert!(!names_an_alias(&words, &["west-eu"]));
     }
 }

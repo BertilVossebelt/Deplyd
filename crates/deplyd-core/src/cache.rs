@@ -1,8 +1,8 @@
 //! What deplyd remembers between runs: only facts that cannot change. A completed
 //! run is frozen. The run list is never cached, which is how new deploys arrive.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -52,11 +52,7 @@ impl Cache {
         );
         let path = config_directory().join("cache").join(leaf);
 
-        let document = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Document>(&text).ok())
-            .filter(|document| document.version == VERSION)
-            .unwrap_or_default();
+        let document = read_document(&path).unwrap_or_default();
 
         Self {
             path,
@@ -67,11 +63,7 @@ impl Cache {
 
     /// A cache at a path of the caller's choosing, for tests.
     pub fn at(path: PathBuf) -> Self {
-        let document = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Document>(&text).ok())
-            .filter(|document| document.version == VERSION)
-            .unwrap_or_default();
+        let document = read_document(&path).unwrap_or_default();
         Self {
             path,
             document,
@@ -162,16 +154,46 @@ impl Cache {
         if !self.dirty || self.path.as_os_str().is_empty() {
             return;
         }
+        self.take_in_saved();
         self.prune();
         self.document.version = VERSION;
 
-        if let Some(parent) = self.path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
         if let Ok(text) = serde_json::to_string(&self.document) {
-            let _ = std::fs::write(&self.path, text);
+            let _ = crate::gateway::files::replace_privately(&self.path, text.as_bytes());
         }
         self.dirty = false;
+    }
+
+    /// Adds what another process saved since this one opened the file. Every entry
+    /// is a fact that cannot change, so keeping both sides is always right.
+    fn take_in_saved(&mut self) {
+        let Some(saved) = read_document(&self.path) else {
+            return;
+        };
+        let known: HashSet<&String> = saved.order.iter().collect();
+        let ours: Vec<String> = self
+            .document
+            .order
+            .iter()
+            .filter(|key| !known.contains(key))
+            .cloned()
+            .collect();
+        let mut order = saved.order.clone();
+        order.extend(ours);
+
+        for (key, sha) in saved.shas {
+            self.document.shas.entry(key).or_insert(sha);
+        }
+        for (key, branch) in saved.pull_request_branches {
+            self.document
+                .pull_request_branches
+                .entry(key)
+                .or_insert(branch);
+        }
+        for (key, commits) in saved.merge_commits {
+            self.document.merge_commits.entry(key).or_insert(commits);
+        }
+        self.document.order = order;
     }
 
     fn prune(&mut self) {
@@ -190,6 +212,13 @@ impl Cache {
     pub fn is_empty(&self) -> bool {
         self.document.shas.is_empty()
     }
+}
+
+fn read_document(path: &Path) -> Option<Document> {
+    let text = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str::<Document>(&text)
+        .ok()
+        .filter(|document| document.version == VERSION)
 }
 
 /// Apart from the job ids in `order`, which are bare numbers too.
@@ -220,6 +249,22 @@ mod tests {
         cache.remember_sha(1, "a", "");
         cache.remember_sha(1, "b", "");
         assert_eq!(cache.sha_for_job(1).map(|r| r.sha.as_str()), Some("a"));
+    }
+
+    #[test]
+    fn two_processes_saving_keep_what_each_learned() {
+        let path =
+            std::env::temp_dir().join(format!("deplyd-cache-{}-both.json", std::process::id()));
+        let mut first = Cache::at(path.clone());
+        let mut second = Cache::at(path.clone());
+        first.remember_sha(1, "a", "");
+        second.remember_sha(2, "b", "");
+        first.save();
+        second.save();
+
+        let reopened = Cache::at(path);
+        assert_eq!(reopened.sha_for_job(1).map(|r| r.sha.as_str()), Some("a"));
+        assert_eq!(reopened.sha_for_job(2).map(|r| r.sha.as_str()), Some("b"));
     }
 
     #[test]

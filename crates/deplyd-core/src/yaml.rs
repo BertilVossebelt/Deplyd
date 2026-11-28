@@ -2,6 +2,7 @@
 //! refused by name and line number: something plausible and wrong is the one answer
 //! not allowed. Mappings keep their order, because job order is target order.
 
+use std::collections::HashMap;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +81,9 @@ pub struct YamlError {
 
 impl fmt::Display for YamlError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.line == 0 {
+            return write!(f, "{}", self.reason);
+        }
         write!(
             f,
             "line {}: {} - {}",
@@ -93,12 +97,7 @@ impl fmt::Display for YamlError {
 impl std::error::Error for YamlError {}
 
 /// Refused by name, so the message says what was found.
-const UNSUPPORTED: &[(&str, &str)] = &[
-    ("&", "a YAML anchor"),
-    ("*", "a YAML alias"),
-    ("!!", "a YAML tag"),
-    ("? ", "a complex mapping key"),
-];
+const UNSUPPORTED: &[(&str, &str)] = &[("!!", "a YAML tag"), ("? ", "a complex mapping key")];
 
 /// How deep nesting may go. A workflow never approaches it; a parser that recurses
 /// on input should have a floor, since a bug here once overflowed the stack.
@@ -113,13 +112,26 @@ struct Line {
 }
 
 pub fn parse(text: &str) -> Result<Node, YamlError> {
+    // Editors on Windows may save one; it is not content.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let lines = scan(text)?;
     if lines.is_empty() {
         return Ok(Node::Null);
     }
-    let mut parser = Parser { lines, at: 0 };
+    let mut parser = Parser {
+        lines,
+        at: 0,
+        anchors: HashMap::new(),
+    };
     let indent = parser.lines[0].indent;
-    parser.node(indent, 0)
+    let document = parser.node(indent, 0)?;
+
+    // A line nothing above could take would otherwise vanish, and the jobs after
+    // it with it.
+    if let Some(line) = parser.current() {
+        return Err(parser.refuse(line, "this line does not fit the indentation above it"));
+    }
+    Ok(document)
 }
 
 /// The lines that carry content, with the sequence dash already split off.
@@ -133,7 +145,8 @@ fn scan(text: &str) -> Result<Vec<Line>, YamlError> {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if trimmed == "---" || trimmed == "..." {
+        // Only at the margin: indented, it is text inside a block.
+        if raw.trim_end() == "---" || raw.trim_end() == "..." {
             // A second document would change which jobs deplyd believes exist.
             if lines.is_empty() {
                 continue;
@@ -170,6 +183,8 @@ fn scan(text: &str) -> Result<Vec<Line>, YamlError> {
 struct Parser {
     lines: Vec<Line>,
     at: usize,
+    /// Values named with `&name`, for a later `*name` to repeat.
+    anchors: HashMap<String, Node>,
 }
 
 impl Parser {
@@ -245,7 +260,11 @@ impl Parser {
             // so the mapping rules below would reject it on its own value.
             if split_key(&content).is_none() {
                 self.at += 1;
-                items.push(inline_value(&content, number)?);
+                let item = match content.strip_prefix('*') {
+                    Some(name) => self.alias(name, number)?,
+                    None => inline_value(&content, number, depth)?,
+                };
+                items.push(item);
                 continue;
             }
 
@@ -280,24 +299,14 @@ impl Parser {
 
             self.at += 1;
 
-            let value = if let Some(style) = block_scalar_style(&rest) {
-                self.block_scalar(indent, style)?
-            } else if rest.is_empty() {
-                match self.current() {
-                    Some(next) if next.indent > indent => {
-                        let deeper = next.indent;
-                        self.node(deeper, depth + 1)?
-                    }
-                    // A dash at the same indent as its key is how sequences under a
-                    // key are usually written.
-                    Some(next) if next.dash && next.indent == indent => {
-                        self.sequence(indent, depth + 1)?
-                    }
-                    _ => Node::Null,
-                }
-            } else {
-                inline_value(&rest, number)?
+            let (anchor, rest) = split_anchor(&rest);
+            let value = match rest.strip_prefix('*') {
+                Some(name) => self.alias(name, number)?,
+                None => self.value(&rest, indent, depth, number)?,
             };
+            if let Some(name) = anchor {
+                self.anchors.insert(name, value.clone());
+            }
 
             if !entries.iter().any(|(existing, _)| *existing == key) {
                 entries.push((key, value));
@@ -305,6 +314,78 @@ impl Parser {
         }
 
         Ok(Node::Map(entries))
+    }
+
+    /// What follows a key: a block, the lines nested under it, or a value on the
+    /// key's own line that may carry on below it.
+    fn value(
+        &mut self,
+        rest: &str,
+        indent: usize,
+        depth: usize,
+        number: usize,
+    ) -> Result<Node, YamlError> {
+        if let Some(style) = block_scalar_style(rest) {
+            return self.block_scalar(indent, style);
+        }
+        if !rest.is_empty() {
+            let text = self.carry_on(rest, indent);
+            return inline_value(&text, number, depth);
+        }
+
+        let Some(next) = self.current() else {
+            return Ok(Node::Null);
+        };
+        if next.indent > indent && !next.dash && split_key(&next.content).is_none() {
+            // A value that starts on the line below its key.
+            let text = self.carry_on("", indent);
+            return inline_value(&text, number, depth);
+        }
+        if next.indent > indent {
+            let deeper = next.indent;
+            return self.node(deeper, depth + 1);
+        }
+        // A dash at the same indent as its key is how sequences under a key are
+        // usually written.
+        if next.dash && next.indent == indent {
+            return self.sequence(indent, depth + 1);
+        }
+        Ok(Node::Null)
+    }
+
+    /// A value with the lines indented past its key appended: a long value
+    /// wrapped onto the next line, or a `[ ... ]` spread over several.
+    fn carry_on(&mut self, first: &str, indent: usize) -> String {
+        let mut text = first.to_string();
+        while let Some(line) = self.current() {
+            // The closing bracket is often written back at the key's indent.
+            if line.indent <= indent && !unclosed_bracket(&text) {
+                break;
+            }
+            let content = if line.dash {
+                format!("- {}", line.content)
+            } else {
+                line.content.clone()
+            };
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(&strip_comment(&content));
+            self.at += 1;
+        }
+        text
+    }
+
+    fn alias(&self, name: &str, number: usize) -> Result<Node, YamlError> {
+        let name = name.trim();
+        match self.anchors.get(name) {
+            Some(value) => Ok(value.clone()),
+            None => Err(YamlError {
+                line: number,
+                reason: format!("*{name} names no anchor defined above it"),
+                text: format!("*{name}"),
+            }),
+        }
     }
 
     /// A `|` or `>` block: every line indented past the key belongs to it. deplyd
@@ -334,10 +415,9 @@ impl Parser {
 fn check_supported(content: &str, number: usize) -> Result<(), YamlError> {
     for (marker, description) in UNSUPPORTED {
         let found = match *marker {
-            // An anchor or alias is a token of its own; "&&" in a run line is not.
-            "&" => starts_token(content, '&'),
-            "*" => starts_token(content, '*'),
-            _ => content.contains(marker),
+            "!!" => content.starts_with("!!") || starts_token(content, "!!"),
+            // Only a complex key at the start of the line; "Ready? Go" is text.
+            _ => content.starts_with(marker) || content == marker.trim_end(),
         };
         if found {
             return Err(YamlError {
@@ -351,11 +431,39 @@ fn check_supported(content: &str, number: usize) -> Result<(), YamlError> {
 }
 
 /// Whether a value position begins with the given marker character.
-fn starts_token(content: &str, marker: char) -> bool {
+fn starts_token(content: &str, marker: &str) -> bool {
     let Some((_, rest)) = split_key(content) else {
         return false;
     };
     rest.starts_with(marker)
+}
+
+/// Whether text opens more `[` or `{` than it closes, outside quotes.
+fn unclosed_bracket(text: &str) -> bool {
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    for character in text.chars() {
+        match quote {
+            Some(open) if character == open => quote = None,
+            Some(_) => {}
+            None => match character {
+                '"' | '\'' => quote = Some(character),
+                '[' | '{' => depth += 1,
+                ']' | '}' => depth -= 1,
+                _ => {}
+            },
+        }
+    }
+    depth > 0
+}
+
+/// Takes a leading `&name` off a value, returning the name and what follows it.
+fn split_anchor(rest: &str) -> (Option<String>, String) {
+    let Some(tail) = rest.strip_prefix('&') else {
+        return (None, rest.to_string());
+    };
+    let (name, after) = tail.split_once(char::is_whitespace).unwrap_or((tail, ""));
+    (Some(name.to_string()), after.trim().to_string())
 }
 
 /// Splits `key: value`, returning the key and whatever follows. Quotes are respected
@@ -401,7 +509,14 @@ fn block_scalar_style(rest: &str) -> Option<bool> {
     None
 }
 
-fn inline_value(rest: &str, number: usize) -> Result<Node, YamlError> {
+fn inline_value(rest: &str, number: usize, depth: usize) -> Result<Node, YamlError> {
+    if depth > MAX_DEPTH {
+        return Err(YamlError {
+            line: number,
+            reason: format!("nested more than {MAX_DEPTH} deep"),
+            text: rest.into(),
+        });
+    }
     let text = rest.trim();
 
     if text.starts_with('[') {
@@ -415,7 +530,7 @@ fn inline_value(rest: &str, number: usize) -> Result<Node, YamlError> {
         let inner = &text[1..text.len() - 1];
         let mut items = Vec::new();
         for piece in split_flow(inner) {
-            items.push(inline_value(piece.trim(), number)?);
+            items.push(inline_value(piece.trim(), number, depth + 1)?);
         }
         return Ok(Node::Seq(items));
     }
@@ -438,7 +553,7 @@ fn inline_value(rest: &str, number: usize) -> Result<Node, YamlError> {
                     text: piece.to_string(),
                 });
             };
-            entries.push((key, inline_value(value.trim(), number)?));
+            entries.push((key, inline_value(value.trim(), number, depth + 1)?));
         }
         return Ok(Node::Map(entries));
     }

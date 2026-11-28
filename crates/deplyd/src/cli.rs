@@ -71,7 +71,7 @@ pub struct FilterOptions {
     pub anyone: bool,
 }
 
-/// The filters, plus how much history to read and how much of it to show.
+/// The filters, plus how much history to read.
 #[derive(Debug, Args, Clone)]
 pub struct ReportOptions {
     #[command(flatten)]
@@ -81,6 +81,14 @@ pub struct ReportOptions {
     #[arg(short = 'D', long = "depth", global = true, value_name = "N")]
     pub depth: Option<u32>,
 
+    /// Machine-readable output
+    #[arg(short = 'J', long = "json", global = true)]
+    pub json: bool,
+}
+
+/// How much of a listing to show. A watch reports every change, so only status pages.
+#[derive(Debug, Args, Clone)]
+pub struct PageOptions {
     /// How many changes to list
     #[arg(
         short = 'T',
@@ -101,10 +109,6 @@ pub struct ReportOptions {
         value_name = "N"
     )]
     pub skip: u32,
-
-    /// Machine-readable output
-    #[arg(short = 'J', long = "json", global = true)]
-    pub json: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -118,6 +122,9 @@ pub enum Command {
 
         #[command(flatten)]
         options: ReportOptions,
+
+        #[command(flatten)]
+        page: PageOptions,
     },
 
     /// Watch for deploys, and for changes going live
@@ -174,7 +181,7 @@ pub enum Command {
         what: ListWhat,
 
         #[command(flatten)]
-        filters: FilterOptions,
+        repo: RepoOption,
     },
 
     /// What detection concluded about this repo
@@ -351,7 +358,11 @@ pub enum ListWhat {
     Environments,
 
     /// Recent deploy runs, with the ID that `status run` takes
-    Runs,
+    Runs {
+        /// Environment, or a prefix of one: -E prod, -E stag
+        #[arg(short = 'E', long = "environment", value_name = "ENV")]
+        environment: Option<String>,
+    },
 
     /// What is watching in the background
     Watchers,
@@ -415,8 +426,6 @@ impl Options {
     fn from_report(report: &ReportOptions) -> Self {
         Self {
             depth: report.depth,
-            take: report.take,
-            skip: report.skip,
             json: report.json,
             ..Self::from_filters(&report.filters)
         }
@@ -426,14 +435,24 @@ impl Options {
 impl Command {
     pub fn options(&self) -> Options {
         match self {
-            Command::Status { options, .. } | Command::Watch { options, .. } => {
-                Options::from_report(options)
-            }
+            Command::Status { options, page, .. } => Options {
+                take: page.take,
+                skip: page.skip,
+                ..Options::from_report(options)
+            },
+            Command::Watch { options, .. } => Options::from_report(options),
             Command::Config { action, filters } => Options {
                 force: matches!(action, Some(ConfigAction::Init { force: true })),
                 ..Options::from_filters(filters)
             },
-            Command::List { filters, .. } => Options::from_filters(filters),
+            Command::List { what, repo } => Options {
+                environment: match what {
+                    ListWhat::Runs { environment } => environment.clone(),
+                    _ => None,
+                },
+                repo_path: repo.repo_path.clone(),
+                ..Options::default()
+            },
             Command::Complete { repo, .. } => Options {
                 repo_path: repo.repo_path.clone(),
                 ..Options::default()
@@ -463,7 +482,7 @@ impl Command {
             Command::List { what, .. } => match what {
                 ListWhat::Authors => "list authors",
                 ListWhat::Environments => "list environments",
-                ListWhat::Runs => "list runs",
+                ListWhat::Runs { .. } => "list runs",
                 ListWhat::Watchers => "list watchers",
                 ListWhat::Hooks => "list hooks",
             },
@@ -543,19 +562,8 @@ pub fn should_detach(command: &Command) -> bool {
 pub fn args_for_startup(given: &[String], repo_root: &str) -> Vec<String> {
     // --watcher-id goes too: it names one run, and a boot that replayed it would
     // beat against a record belonging to a watcher that stopped months ago.
-    let mut args: Vec<String> = Vec::new();
-    let mut skip_next = false;
-    for arg in given {
-        if skip_next {
-            skip_next = false;
-            continue;
-        }
-        match arg.as_str() {
-            "--at-login" | "--at-boot" => {}
-            "--watcher-id" => skip_next = true,
-            _ => args.push(arg.clone()),
-        }
-    }
+    let mut args = without_option(given, "--watcher-id");
+    args.retain(|arg| !matches!(arg.as_str(), "--at-login" | "--at-boot"));
 
     if !args
         .iter()
@@ -563,18 +571,14 @@ pub fn args_for_startup(given: &[String], repo_root: &str) -> Vec<String> {
     {
         args.push("--background".into());
     }
-    if !args.iter().any(|arg| arg == "--repo-path") {
-        args.push("--repo-path".into());
-        args.push(repo_root.into());
-    }
-    args
+    pin_repo_path(&args, repo_root)
 }
 
 /// The command line a background watcher runs. The flags that detach or register
 /// a watch go, or the watcher would start another one, and the repo is pinned so
 /// it does not depend on the directory it inherits.
 pub fn args_for_watcher(given: &[String], repo_root: &str) -> Vec<String> {
-    let mut args: Vec<String> = given
+    let args: Vec<String> = given
         .iter()
         .filter(|arg| {
             !matches!(
@@ -584,11 +588,38 @@ pub fn args_for_watcher(given: &[String], repo_root: &str) -> Vec<String> {
         })
         .cloned()
         .collect();
-    if !args.iter().any(|arg| arg == "--repo-path") {
-        args.push("--repo-path".into());
-        args.push(repo_root.into());
+    pin_repo_path(&args, repo_root)
+}
+
+/// Replaces whatever repo path was given with the repo's root, which is absolute:
+/// a relative one would be read against a directory the copy does not start in.
+fn pin_repo_path(args: &[String], repo_root: &str) -> Vec<String> {
+    let mut pinned = without_option(args, "--repo-path");
+    pinned.push("--repo-path".into());
+    pinned.push(repo_root.into());
+    pinned
+}
+
+/// The arguments without one option and its value, in either spelling:
+/// `--name value` or `--name=value`.
+fn without_option(args: &[String], name: &str) -> Vec<String> {
+    let joined = format!("{name}=");
+    let mut kept = Vec::new();
+    let mut skip_next = false;
+    for arg in args {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        if arg == name {
+            skip_next = true;
+            continue;
+        }
+        if !arg.starts_with(&joined) {
+            kept.push(arg.clone());
+        }
     }
-    args
+    kept
 }
 
 #[cfg(test)]
@@ -638,6 +669,22 @@ mod tests {
         // Paging belongs to a listing, not to a question about one repo.
         assert!(Cli::try_parse_from(["deplyd", "status", "-T", "5"]).is_ok());
         assert!(Cli::try_parse_from(["deplyd", "config", "-T", "5"]).is_err());
+
+        // A watch reports every change, so there is nothing to page.
+        assert!(Cli::try_parse_from(["deplyd", "watch", "-T", "5"]).is_err());
+        assert!(Cli::try_parse_from(["deplyd", "watch", "-S", "5"]).is_err());
+
+        // Of the listings only runs narrows to an environment, and none to an author.
+        let runs = Cli::try_parse_from(["deplyd", "list", "runs", "-E", "prod"]).expect("runs");
+        assert_eq!(runs.command.options().environment.as_deref(), Some("prod"));
+        for line in [
+            &["deplyd", "list", "authors", "-E", "prod"][..],
+            &["deplyd", "list", "environments", "-E", "prod"],
+            &["deplyd", "list", "runs", "-A", "Ada"],
+            &["deplyd", "list", "runs", "--anyone"],
+        ] {
+            assert!(Cli::try_parse_from(line).is_err(), "{line:?}");
+        }
     }
 
     #[test]
@@ -687,7 +734,7 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         let remembered = args_for_startup(&given, "/repo");
-        let run = args_for_watcher(&remembered, "/elsewhere");
+        let run = args_for_watcher(&remembered, "/repo");
 
         assert!(
             !run.iter()
@@ -766,7 +813,37 @@ mod tests {
             !kept.iter().any(|arg| arg == "--background"),
             "-B is already the same thing: {kept:?}"
         );
-        assert!(kept.iter().any(|arg| arg == "/elsewhere"), "{kept:?}");
+        assert!(kept.iter().any(|arg| arg == "/repo"), "{kept:?}");
+        assert!(!kept.iter().any(|arg| arg == "/elsewhere"), "{kept:?}");
+    }
+
+    #[test]
+    fn a_repo_path_given_with_an_equals_sign_is_pinned_once() {
+        let given: Vec<String> = [
+            "watch",
+            "--repo-path=../app",
+            "--watcher-id=abc123",
+            "--at-login",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let remembered = args_for_startup(&given, "/repo");
+        let run = args_for_watcher(&remembered, "/repo");
+
+        for args in [&remembered, &run] {
+            assert_eq!(
+                args.iter().filter(|a| a.starts_with("--repo-path")).count(),
+                1,
+                "{args:?}"
+            );
+            assert!(!args.iter().any(|arg| arg.contains("../app")), "{args:?}");
+            assert!(!args.iter().any(|arg| arg.contains("abc123")), "{args:?}");
+            assert!(args.iter().any(|arg| arg == "/repo"), "{args:?}");
+
+            let line = std::iter::once("deplyd".to_string()).chain(args.iter().cloned());
+            assert!(Cli::try_parse_from(line).is_ok(), "clap refuses {args:?}");
+        }
     }
 
     #[test]

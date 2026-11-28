@@ -70,9 +70,9 @@ pub struct Target {
     pub job: String,
     pub run_id: u64,
     pub run_url: String,
-    pub run_created_at: String,
+    pub run_started_at: String,
     /// When it finished deploying: the job's completion, its start if the run is
-    /// still going, or the run's creation. deplyd is asked when something went
+    /// still going, or the run's start. deplyd is asked when something went
     /// live, which the commit's own date does not answer.
     pub deployed_at: String,
     pub run_workflow_file: String,
@@ -84,6 +84,8 @@ pub struct Target {
     /// The deployment record independently names the same commit.
     pub corroborated: bool,
     pub skipped: Vec<String>,
+    /// Steps that failed in a job that still succeeded.
+    pub failed_steps: Vec<String>,
     pub scope: Vec<String>,
     pub concerns: Vec<Concern>,
     /// What the server's version endpoint said, when one is set for this target.
@@ -94,7 +96,10 @@ impl Target {
     /// Whether this target's reading is sound enough to gate on.
     pub fn uncertain(&self) -> bool {
         let server_differs = matches!(self.server, Some(ServerCommit::Differs(_)));
-        !self.concerns.is_empty() || !self.sha_is_exact || server_differs
+        !self.concerns.is_empty()
+            || !self.sha_is_exact
+            || !self.failed_steps.is_empty()
+            || server_differs
     }
 
     /// The server runs the commit the GitHub evidence names.
@@ -117,12 +122,23 @@ impl Target {
         if self.scope.is_empty() {
             return true;
         }
-        files.iter().any(|file| {
-            self.scope
-                .iter()
-                .any(|scope| file.starts_with(scope.as_str()))
-        })
+        files
+            .iter()
+            .any(|file| self.scope.iter().any(|scope| is_inside(file, scope)))
     }
+}
+
+/// A file in a scope directory, or the scope itself. `./api` from a
+/// `working-directory` names the same place as git's `api`.
+fn is_inside(file: &str, scope: &str) -> bool {
+    let scope = scope.trim_start_matches("./").trim_end_matches('/');
+    if scope.is_empty() || scope == "." {
+        return true;
+    }
+    let Some(rest) = file.strip_prefix(scope) else {
+        return false;
+    };
+    rest.is_empty() || rest.starts_with('/')
 }
 
 /// Targets in job order, plus what was passed over and why, so "nothing found"
@@ -250,7 +266,7 @@ pub fn resolve_checkout_sha(log: &str, repo: &dyn CommitLookup) -> Option<Resolv
     if let Some(first) = bare.first() {
         return Some(ResolvedSha {
             sha: first.clone(),
-            exact: true,
+            exact: bare.len() == 1,
             warning: if bare.len() > 1 {
                 format!(
                     "the job checked out {} different commits; using the first",
@@ -459,23 +475,7 @@ fn plan_log_fetches(
         };
 
         for job in jobs {
-            if !job.succeeded() || job.steps.len() < 3 {
-                continue;
-            }
-            if !matched_ignore_words(&job.name, &context.ignore_jobs).is_empty() {
-                continue;
-            }
-
-            let facts = context
-                .facts
-                .iter()
-                .find(|fact| fact.file == run.workflow_file);
-            if !context.environment.is_empty()
-                && let Some(declared) = facts
-                    .and_then(|fact| fact.job(&job.name))
-                    .and_then(|job_facts| job_facts.environment.as_deref())
-                && resolve_alias(declared) != context.environment
-            {
+            if !job.succeeded() || reject_job(context, run, &job).is_err() {
                 continue;
             }
 
@@ -504,54 +504,9 @@ fn plan_log_fetches(
 
 type JobSkipped = (String, String);
 
-/// The label of a deployment's environment: "Production – opg-shop" is OPG-SHOP,
-/// the part that names what was deployed. A name without such a part is the label.
-pub fn deployment_label(environment: &str) -> String {
-    let (_, project) = crate::context::split_deployment_environment(environment);
-    target_label(project)
-}
-
-/// A target from a deployment made outside Actions. The deployment names its
-/// commit itself, with no log or job to read it from.
-fn target_from_deployment(context: &Context, run: &Run, known: &[Target]) -> Option<Target> {
-    let label = deployment_label(&run.name);
-    if known.iter().any(|target| target.label == label) {
-        return None;
-    }
-
-    Some(Target {
-        scope: context.scope_override(&label).unwrap_or_default(),
-        label,
-        job: run.name.clone(),
-        run_id: run.id,
-        run_url: run.html_url.clone(),
-        run_created_at: run.created_at.clone(),
-        deployed_at: run.updated_at.clone(),
-        run_workflow_file: run.workflow_file.clone(),
-        sha: run.head_sha.clone(),
-        sha_is_exact: true,
-        sha_source: ShaSource::Deployment,
-        sha_warning: String::new(),
-        corroborated: false,
-        skipped: Vec::new(),
-        concerns: Vec::new(),
-        server: None,
-    })
-}
-
-fn target_from_job(
-    context: &Context,
-    repo: &Repo,
-    github: &GitHub,
-    run: &Run,
-    job: &Job,
-    known: &[Target],
-    cache: &mut Cache,
-) -> Result<Option<Target>, JobSkipped> {
-    if !job.succeeded() {
-        return Ok(None);
-    }
-
+/// Why a finished job is no target, from its name and its workflow alone. The walk
+/// and the log plan both ask, so no log is read for a job the walk turns down.
+fn reject_job(context: &Context, run: &Run, job: &Job) -> Result<(), JobSkipped> {
     let facts = context
         .facts
         .iter()
@@ -589,6 +544,74 @@ fn target_from_job(
     if job.steps.len() < 3 {
         return Err((job.name.clone(), "fewer than three steps".into()));
     }
+    Ok(())
+}
+
+/// The name GitHub files the job's deployments under: the one it declares, since
+/// the folded name finds nothing for `prod` or `production-api`. An expression
+/// names nothing until it runs, so the chosen environment stands in for it.
+fn deployment_environment<'a>(declared: Option<&'a str>, chosen: &'a str) -> &'a str {
+    match declared {
+        Some(name) if !name.contains("${{") => name,
+        _ => chosen,
+    }
+}
+
+/// The label of a deployment's environment: "Production – opg-shop" is OPG-SHOP,
+/// the part that names what was deployed. A name without such a part is the label.
+pub fn deployment_label(environment: &str) -> String {
+    let (_, project) = crate::context::split_deployment_environment(environment);
+    target_label(project)
+}
+
+/// A target from a deployment made outside Actions. The deployment names its
+/// commit itself, with no log or job to read it from.
+fn target_from_deployment(context: &Context, run: &Run, known: &[Target]) -> Option<Target> {
+    let label = deployment_label(&run.name);
+    if known.iter().any(|target| target.label == label) {
+        return None;
+    }
+
+    Some(Target {
+        scope: context.scope_override(&label).unwrap_or_default(),
+        label,
+        job: run.name.clone(),
+        run_id: run.id,
+        run_url: run.html_url.clone(),
+        run_started_at: run.started_at().to_string(),
+        deployed_at: run.updated_at.clone(),
+        run_workflow_file: run.workflow_file.clone(),
+        sha: run.head_sha.clone(),
+        sha_is_exact: true,
+        sha_source: ShaSource::Deployment,
+        sha_warning: String::new(),
+        corroborated: false,
+        skipped: Vec::new(),
+        failed_steps: Vec::new(),
+        concerns: Vec::new(),
+        server: None,
+    })
+}
+
+fn target_from_job(
+    context: &Context,
+    repo: &Repo,
+    github: &GitHub,
+    run: &Run,
+    job: &Job,
+    known: &[Target],
+    cache: &mut Cache,
+) -> Result<Option<Target>, JobSkipped> {
+    if !job.succeeded() {
+        return Ok(None);
+    }
+    reject_job(context, run, job)?;
+
+    let facts = context
+        .facts
+        .iter()
+        .find(|fact| fact.file == run.workflow_file);
+    let job_facts = facts.and_then(|fact| fact.job(&job.name));
 
     let label = target_label(&job.name);
     if known.iter().any(|target| target.label == label) {
@@ -638,9 +661,14 @@ fn target_from_job(
         scope = from_override;
     }
 
+    let environment = deployment_environment(
+        job_facts.and_then(|facts| facts.environment.as_deref()),
+        &context.environment,
+    );
     let mut sha_warning = String::new();
     let mut sha_is_exact = true;
     let mut sha_source = ShaSource::RunRef;
+    let mut remembered_hit = false;
     let sha;
 
     if run.needs_log {
@@ -650,6 +678,7 @@ fn target_from_job(
             .sha_for_job(job.id)
             .filter(|found| repo.commit_exists(&found.sha, false))
             .cloned();
+        remembered_hit = remembered.is_some();
 
         let resolved = match remembered {
             Some(found) => Some(ResolvedSha {
@@ -665,20 +694,15 @@ fn target_from_job(
 
         match resolved {
             Some(found) => {
-                // Only an exact reading of a finished run is worth keeping: a guess
-                // could read differently once the clone has more history.
-                if found.exact && run.completed() {
-                    cache.remember_sha(job.id, &found.sha, &found.warning);
-                }
-                sha = found.sha;
                 sha_is_exact = found.exact;
                 sha_warning = found.warning;
+                sha = found.sha;
                 sha_source = ShaSource::RunLog;
             }
             None => {
                 // The log is gone, or named nothing this clone has. GitHub keeps the
                 // deployment record after it deletes the log.
-                let fallback = github.deployment_sha(run.id, &context.environment, true);
+                let fallback = github.deployment_sha(run.id, environment, true);
                 match fallback {
                     Some(found) if repo.commit_exists(&found, true) => {
                         sha = found;
@@ -721,7 +745,7 @@ fn target_from_job(
     let mut corroborated = false;
     let worth_fetching = !sha_is_exact || sha_source == ShaSource::DeploymentRecord;
     if sha_source != ShaSource::DeploymentRecord
-        && let Some(recorded) = github.deployment_sha(run.id, &context.environment, worth_fetching)
+        && let Some(recorded) = github.deployment_sha(run.id, environment, worth_fetching)
     {
         if recorded == sha {
             corroborated = true;
@@ -736,17 +760,23 @@ fn target_from_job(
         }
     }
 
+    // Only an exact reading of a finished run is worth keeping: a guess could
+    // read differently once the clone has more history.
+    if sha_source == ShaSource::RunLog && !remembered_hit && sha_is_exact && run.completed() {
+        cache.remember_sha(job.id, &sha, &sha_warning);
+    }
+
     Ok(Some(Target {
         label,
         job: job.name.clone(),
         run_id: run.id,
         run_url: run.html_url.clone(),
-        run_created_at: run.created_at.clone(),
+        run_started_at: run.started_at().to_string(),
         deployed_at: job
             .completed_at
             .clone()
             .or_else(|| job.started_at.clone())
-            .unwrap_or_else(|| run.created_at.clone()),
+            .unwrap_or_else(|| run.started_at().to_string()),
         run_workflow_file: run.workflow_file.clone(),
         sha,
         sha_is_exact,
@@ -754,6 +784,7 @@ fn target_from_job(
         sha_warning,
         corroborated,
         skipped: job.skipped_steps(),
+        failed_steps: job.failed_steps(),
         scope,
         concerns: Vec::new(),
         server: None,
@@ -777,7 +808,7 @@ pub fn concerns_for(
     let mut concerns: Vec<Concern> = Vec::new();
 
     for run in runs {
-        if run.created_at <= target.run_created_at {
+        if run.started_at() <= target.run_started_at.as_str() {
             continue;
         }
 
@@ -825,6 +856,63 @@ fn run_did_anything(run: &Run, github: &GitHub) -> bool {
         .jobs(run.id)
         .iter()
         .any(|job| job.conclusion.as_deref() != Some("skipped") && job.started_at.is_some())
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::{ShaSource, Target, deployment_environment};
+
+    fn scoped(scope: &[&str]) -> Target {
+        Target {
+            label: "API".into(),
+            job: "deploy-api".into(),
+            run_id: 1,
+            run_url: String::new(),
+            run_started_at: String::new(),
+            deployed_at: String::new(),
+            run_workflow_file: String::new(),
+            sha: String::new(),
+            sha_is_exact: true,
+            sha_source: ShaSource::RunRef,
+            sha_warning: String::new(),
+            corroborated: false,
+            skipped: Vec::new(),
+            failed_steps: Vec::new(),
+            scope: scope.iter().map(|path| (*path).to_string()).collect(),
+            concerns: Vec::new(),
+            server: None,
+        }
+    }
+
+    fn files(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| (*path).to_string()).collect()
+    }
+
+    #[test]
+    fn a_scope_covers_its_own_directory_only() {
+        let target = scoped(&["services/api"]);
+        assert!(target.covers(&files(&["services/api/main.rs"])));
+        assert!(target.covers(&files(&["services/api"])));
+        assert!(!target.covers(&files(&["services/api-v2/main.rs"])));
+        assert!(!target.covers(&files(&["services/apis.md"])));
+    }
+
+    #[test]
+    fn a_scope_written_as_a_working_directory_matches_git_paths() {
+        assert!(scoped(&["./api"]).covers(&files(&["api/x.rs"])));
+        assert!(scoped(&["api/"]).covers(&files(&["api/x.rs"])));
+        assert!(scoped(&["."]).covers(&files(&["anything.rs"])));
+    }
+
+    #[test]
+    fn deployments_are_asked_for_under_the_declared_name() {
+        assert_eq!(deployment_environment(Some("prod"), "production"), "prod");
+        assert_eq!(
+            deployment_environment(Some("${{ inputs.environment }}"), "production"),
+            "production"
+        );
+        assert_eq!(deployment_environment(None, "production"), "production");
+    }
 }
 
 #[cfg(test)]

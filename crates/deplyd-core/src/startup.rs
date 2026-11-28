@@ -38,10 +38,9 @@ impl Entry {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        std::fs::create_dir_all(directory())?;
         let text = serde_json::to_string_pretty(self)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        std::fs::write(self.path(), text)
+        crate::gateway::files::replace_privately(&self.path(), text.as_bytes())
     }
 }
 
@@ -147,6 +146,7 @@ pub fn os_file(platform: Platform, id: &str, exe: &str) -> (String, String) {
         );
     }
     if platform == Platform::MacOs {
+        let exe = xml_escape(exe);
         return (
             format!("com.deplyd.{id}.plist"),
             format!(
@@ -169,6 +169,7 @@ pub fn os_file(platform: Platform, id: &str, exe: &str) -> (String, String) {
             ),
         );
     }
+    let exe = systemd_quote(exe);
     // RemainAfterExit and KillMode are load-bearing: ExecStart returns as soon
     // as the watcher is started, and systemd reads that as the unit having
     // finished, then tears the cgroup down with the watcher inside it.
@@ -187,6 +188,26 @@ pub fn os_file(platform: Platform, id: &str, exe: &str) -> (String, String) {
              WantedBy=default.target\n"
         ),
     )
+}
+
+/// Safe inside a plist string.
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// One argument for a systemd `ExecStart`, so a path with spaces stays one path.
+/// `%` is a specifier and `$` a variable there, so both are doubled.
+fn systemd_quote(text: &str) -> String {
+    let escaped = text
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('%', "%%")
+        .replace('$', "$$");
+    format!("\"{escaped}\"")
 }
 
 /// The scheduled task a watch at boot is on Windows.
@@ -279,7 +300,7 @@ pub fn install(id: &str, exe: &str) -> Result<PathBuf, String> {
 /// Time and pid together. Time alone collides within a second, and the loser
 /// leaves a startup file behind that runs a watch nothing knows about.
 pub fn new_id(pid: u32) -> String {
-    format!("{:x}{:04x}", crate::watchers::now(), pid & 0xffff)
+    crate::watchers::new_id(pid)
 }
 
 /// An entry already asking for this exact watch on this exact repo. Without it

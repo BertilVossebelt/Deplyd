@@ -107,6 +107,49 @@ fn a_hook_that_never_finishes_is_stopped() {
 }
 
 #[test]
+fn a_hook_that_never_reads_a_large_payload_is_still_stopped() {
+    // Larger than any pipe buffer, so writing it blocks until the hook reads.
+    let payload = "x".repeat(1024 * 1024);
+    let started = Instant::now();
+    let error = hook::run(&SCRIPTS.hangs, &payload, Duration::from_secs(2))
+        .expect_err("it should be stopped");
+
+    assert!(
+        matches!(error, hook::HookError::TimedOut { .. }),
+        "got: {error}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "it should be killed near the timeout, took {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn what_a_stopped_hook_started_is_stopped_with_it() {
+    let marker = std::env::temp_dir().join(format!("deplyd-hook-{}-left", std::process::id()));
+    let _ = std::fs::write(&marker, "");
+    let shown = marker.display();
+    let starts_a_child = script(
+        "starts-a-child",
+        &format!("(sleep 5; echo late > '{shown}') & sleep 30"),
+        &format!(
+            "Start-Process -NoNewWindow powershell -ArgumentList '-NoProfile','-Command',\
+             'Start-Sleep 5; Set-Content -Path ''{shown}'' -Value late'; Start-Sleep 30"
+        ),
+    );
+
+    hook::run(&starts_a_child, "{}", Duration::from_secs(2)).expect_err("it should be stopped");
+    std::thread::sleep(Duration::from_secs(6));
+
+    let written = std::fs::read_to_string(&marker).unwrap_or_default();
+    assert!(
+        written.is_empty(),
+        "the hook's child kept running and wrote {written:?}"
+    );
+}
+
+#[test]
 fn a_hook_that_says_a_great_deal_does_not_wedge_us() {
     // A pipe nobody drains fills and blocks the writer. Read after the wait
     // rather than during it, this hangs forever instead of finishing.

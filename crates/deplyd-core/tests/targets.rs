@@ -141,6 +141,7 @@ fn several_checkouts_take_the_first_and_say_so() {
         "e".repeat(40),
         "the deploy steps ran against the first"
     );
+    assert!(!resolved.exact, "two candidates make the first a guess");
     assert!(resolved.warning.contains("2 different commits"));
 }
 

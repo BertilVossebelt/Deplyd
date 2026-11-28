@@ -46,18 +46,39 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The defaults when the file will not parse. Saving over it is refused then,
+    /// so the hooks in it are not wiped; `read` says what is wrong.
     pub fn load() -> Self {
-        let path = settings_path();
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return Self::default();
+        Self::read(&settings_path()).unwrap_or_default()
+    }
+
+    /// The defaults when there is no file, `Err` when one cannot be read or will
+    /// not parse.
+    pub fn read(path: &Path) -> Result<Self, String> {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
+            }
+            Err(error) => {
+                return Err(format!("{} cannot be read: {error}", path.display()));
+            }
         };
-        serde_json::from_str(&text).unwrap_or_default()
+        serde_json::from_str(&text)
+            .map_err(|error| format!("{} does not parse: {error}", path.display()))
     }
 
     pub fn save(&self) -> std::io::Result<PathBuf> {
         let path = settings_path();
-        write_json(&path, self)?;
+        self.save_to(&path)?;
         Ok(path)
+    }
+
+    /// Refuses to write over a file that does not parse.
+    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
+        Self::read(path).map_err(std::io::Error::other)?;
+        let text = pretty_json(self)?;
+        crate::gateway::files::replace_privately(path, text.as_bytes())
     }
 }
 
@@ -203,10 +224,15 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let text = pretty_json(value)?;
+    std::fs::write(path, text)
+}
+
+fn pretty_json<T: Serialize>(value: &T) -> std::io::Result<String> {
     let mut text = serde_json::to_string_pretty(value)
         .map_err(|error| std::io::Error::other(error.to_string()))?;
     // A line feed, not the platform's: the body is joined with line feeds, so the
     // last byte would be the only difference.
     text.push('\n');
-    std::fs::write(path, text)
+    Ok(text)
 }

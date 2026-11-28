@@ -52,20 +52,20 @@ pub fn respawn(args: &[String], log: &Path) -> Result<u32, BackgroundError> {
         .map_err(|error| BackgroundError::NoExecutable(error.to_string()))?;
 
     if let Some(parent) = log.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| BackgroundError::CouldNotOpenLog {
-            path: log.to_path_buf(),
-            reason: error.to_string(),
+        crate::files::create_private_directory(parent).map_err(|error| {
+            BackgroundError::CouldNotOpenLog {
+                path: log.to_path_buf(),
+                reason: error.to_string(),
+            }
         })?;
     }
     // Appended: a watcher restarted after a crash should not erase the evidence.
-    let out = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log)
-        .map_err(|error| BackgroundError::CouldNotOpenLog {
+    let out = crate::files::open_private_for_append(log).map_err(|error| {
+        BackgroundError::CouldNotOpenLog {
             path: log.to_path_buf(),
             reason: error.to_string(),
-        })?;
+        }
+    })?;
     let errors = out
         .try_clone()
         .map_err(|error| BackgroundError::CouldNotOpenLog {

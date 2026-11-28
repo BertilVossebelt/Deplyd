@@ -221,8 +221,11 @@ fn scope_is_per_job_not_per_workflow() {
 
 #[test]
 fn a_workflow_that_cannot_be_read_says_which_line() {
-    let error = facts_from_str("deploy.yml", "jobs:\n  deploy:\n    environment: &shared\n")
-        .expect_err("an anchor should stop detection");
+    let error = facts_from_str(
+        "deploy.yml",
+        "jobs:\n  deploy:\n    environment: !!str prod\n",
+    )
+    .expect_err("a tag should stop detection");
     assert_eq!(error.line, 3);
-    assert!(error.reason.contains("anchor"), "got: {error}");
+    assert!(error.reason.contains("tag"), "got: {error}");
 }

@@ -57,11 +57,17 @@ pub fn read_commit(body: &str, field: Option<&str>) -> Option<String> {
         }
     };
 
-    let candidates: Vec<&str> = text
+    let mut candidates: Vec<&str> = text
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| (7..=40).contains(&word.len()))
         .filter(|word| word.chars().all(|c| c.is_ascii_hexdigit()))
         .collect();
+
+    // Next to a word with letters, a word of only digits is a date or build number.
+    let has_letters = |word: &&str| word.chars().any(|c| c.is_ascii_alphabetic());
+    if candidates.iter().any(has_letters) {
+        candidates.retain(has_letters);
+    }
 
     // Two of them could be any two things, so neither is trusted.
     match candidates.as_slice() {
@@ -100,6 +106,15 @@ mod tests {
         assert_eq!(
             read_commit(r#""0.2.829+b23de9a393""#, None),
             Some("b23de9a393".into())
+        );
+    }
+
+    #[test]
+    fn a_number_of_digits_only_gives_way_to_a_commit_with_letters() {
+        assert_eq!(read_commit("1234567", None), Some("1234567".into()));
+        assert_eq!(
+            read_commit("v1 20261128 0a2f0fd", None),
+            Some("0a2f0fd".into())
         );
     }
 

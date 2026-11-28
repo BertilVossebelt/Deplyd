@@ -169,6 +169,7 @@ pub struct TargetReport {
     pub corroborated: bool,
     pub scope: Vec<String>,
     pub skipped: Vec<String>,
+    pub failed_steps: Vec<String>,
     pub run_id: u64,
     pub run_url: String,
     pub concerns: Vec<ConcernReport>,
@@ -221,6 +222,7 @@ pub fn target_reports(context: &Context, targets: &TargetSet) -> Vec<TargetRepor
             corroborated: target.corroborated,
             scope: target.scope.clone(),
             skipped: target.skipped.clone(),
+            failed_steps: target.failed_steps.clone(),
             run_id: target.run_id,
             run_url: target.run_url.clone(),
             concerns: target
@@ -335,45 +337,7 @@ pub fn commit_report(
     report.commit = sha.clone();
     report.title = repo.subject(&sha).unwrap_or_default();
     report.files = repo.commit_files(&sha);
-
-    for target in &targets.targets {
-        if !target.covers(&report.files) {
-            continue;
-        }
-        report
-            .targets
-            .push(target_verdict(repo, target, &sha, &report.files));
-    }
-
-    if report.targets.is_empty() {
-        report.status = Status::NotCovered;
-        return report;
-    }
-
-    report.uncertain = report.targets.iter().any(|entry| entry.uncertain);
-
-    if report
-        .targets
-        .iter()
-        .any(|entry| entry.status == TargetStatus::Reverted)
-    {
-        report.status = Status::Reverted;
-    } else if report.targets.iter().all(|entry| {
-        matches!(
-            entry.status,
-            TargetStatus::Deplyd | TargetStatus::DeplydAsCopy
-        )
-    }) {
-        let verified = report.targets.iter().all(|entry| entry.verified);
-        report.status = if verified {
-            Status::Verified
-        } else {
-            Status::Deplyd
-        };
-    } else {
-        report.status = Status::NotDeplyd;
-    }
-
+    judge_targets(&mut report, repo, targets);
     report
 }
 
@@ -421,7 +385,13 @@ pub fn pull_request_report(
     }
 
     report.files = repo.commit_files(&report.commit);
+    judge_targets(&mut report, repo, targets);
+    report
+}
 
+/// Fills in the verdict of every target covering the change, and the overall
+/// status they add up to.
+fn judge_targets(report: &mut PullRequestReport, repo: &Repo, targets: &TargetSet) {
     for target in &targets.targets {
         if !target.covers(&report.files) {
             continue;
@@ -433,7 +403,7 @@ pub fn pull_request_report(
 
     if report.targets.is_empty() {
         report.status = Status::NotCovered;
-        return report;
+        return;
     }
 
     report.uncertain = report.targets.iter().any(|entry| entry.uncertain);
@@ -459,8 +429,6 @@ pub fn pull_request_report(
     } else {
         report.status = Status::NotDeplyd;
     }
-
-    report
 }
 
 fn target_verdict(
@@ -532,22 +500,29 @@ fn find_pull_request(repo: &Repo, github: &GitHub, number: u32) -> Option<FoundP
 
     let branch = repo.default_branch()?;
     let needle = format!("(#{number})");
-    let output = repo
-        .run(
-            crate::gateway::git::Verb::Log,
-            &[
-                &branch,
-                "--no-merges",
-                "--format=%H%x09%s",
-                "--fixed-strings",
-                &format!("--grep={needle}"),
-                "-1",
-            ],
-        )
-        .ok()?;
+    let output = match repo.run(
+        crate::gateway::git::Verb::Log,
+        &[
+            &branch,
+            "--no-merges",
+            "--format=%H%x09%s",
+            "--fixed-strings",
+            &format!("--grep={needle}"),
+        ],
+    ) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return None;
+        }
+    };
 
-    let line = output.first_line()?;
-    let (sha, subject) = line.split_once('\t')?;
+    // A squash merge ends with the number; a revert of it only quotes it.
+    let (sha, subject) = output
+        .lines()
+        .into_iter()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(_, subject)| subject.trim_end().ends_with(&needle))?;
     Some(FoundPullRequest {
         title: subject.to_string(),
         state: "MERGED".to_string(),

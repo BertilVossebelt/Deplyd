@@ -6,7 +6,8 @@
 //! listed here alone. [`selfcheck`] then runs those refusals in the built binary.
 //!
 //! [`tidy`] is the one place a file is removed, and it takes only a finished
-//! watcher's record or log from deplyd's own directory.
+//! watcher's record or log from deplyd's own directory. [`files`] is the one
+//! place a file is moved, and only over its own old version.
 //!
 //! [`version`] asks a server which commit it runs: a GET with no GitHub token.
 //!
@@ -15,9 +16,11 @@
 pub mod background;
 pub mod boot;
 pub mod credential;
+pub mod files;
 pub mod git;
 pub mod hook;
 pub mod http;
+pub mod process;
 pub mod selfcheck;
 pub mod tidy;
 pub mod version;

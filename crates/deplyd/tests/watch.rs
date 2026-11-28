@@ -84,6 +84,24 @@ fn a_length_of_time_that_is_not_one_is_refused_before_anything_runs() {
 }
 
 #[test]
+fn a_length_too_long_for_the_clock_is_refused_not_a_crash() {
+    let (sandbox, _) = world();
+    let (output, code) =
+        sandbox.deplyd_stubbed(&["watch", "--for", "18446744073709551615s", "--anyone"]);
+
+    assert!(
+        output.contains("not a length of time"),
+        "got:
+{output}"
+    );
+    assert_eq!(
+        code, 2,
+        "got:
+{output}"
+    );
+}
+
+#[test]
 fn asking_to_wait_for_two_things_at_once_cannot_be_spelled() {
     // What it waits for is a subcommand now, so "both" is a parse error rather
     // than a check that has to be remembered.
@@ -166,6 +184,7 @@ fn a_remembered_interval_is_used_and_the_flag_still_wins() {
     let (sandbox, _) = world();
     let (saved, code) = sandbox.deplyd_stubbed(&["remember", "every", "5m"]);
     assert_eq!(code, 0, "got:\n{saved}");
+    assert!(saved.contains("watchEvery = 300s"), "got:\n{saved}");
 
     let (kept, _) = sandbox.deplyd_stubbed(&["watch", "--for", "1s", "-A", "Ada Lovelace"]);
     assert!(
@@ -234,5 +253,32 @@ fn a_background_watcher_that_stops_early_closes_its_record() {
     assert!(
         after.contains("\"stopped_at\": 1") || after.contains("\"stopped_at\":1"),
         "the record should be closed off, got:\n{after}"
+    );
+}
+
+#[test]
+fn a_broken_settings_file_does_not_block_handling_watchers() {
+    let (sandbox, _) = world();
+    std::fs::create_dir_all(sandbox.config_directory()).expect("config directory");
+    let settings = sandbox.config_directory().join("deplyd.settings.json");
+    std::fs::write(&settings, r#"{"hooks": ["/bin/notify"],"#).expect("settings");
+
+    for args in [
+        &["watch", "stop", "abc123def456"][..],
+        &["watch", "log", "abc123def456"],
+        &["list", "watchers"],
+    ] {
+        let output = sandbox.deplyd(args);
+        assert!(
+            !output.contains("does not parse"),
+            "`deplyd {}` does not use settings, got:\n{output}",
+            args.join(" ")
+        );
+    }
+
+    let output = sandbox.deplyd(&["list", "hooks"]);
+    assert!(
+        output.contains("does not parse"),
+        "the hooks come from it, got:\n{output}"
     );
 }

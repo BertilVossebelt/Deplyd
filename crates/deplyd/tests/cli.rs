@@ -421,6 +421,35 @@ fn the_reading_key_is_under_the_verbs_that_print_those_words() {
         }
     }
 
+    // The codes are the ones verdict::exit_code gives, which watch exits on too.
+    for verb in ["status", "watch"] {
+        let output = sandbox.deplyd(&[verb, "--help"]);
+        for code in [
+            "0 verified",
+            "1 deplyd",
+            "2 could not run",
+            "3 not deplyd or not covered",
+            "4 reverted",
+            "5 not merged",
+            "6 no such PR",
+            "7 deplyd, but see UNCERTAIN",
+        ] {
+            assert!(
+                output.contains(code),
+                "`deplyd {verb} --help` should say {code}, got:
+{}",
+                indent(&output)
+            );
+        }
+    }
+    let watch = sandbox.deplyd(&["watch", "--help"]);
+    assert!(
+        watch.contains("waits for nothing in particular exits 0"),
+        "got:
+{}",
+        indent(&watch)
+    );
+
     // Everywhere else it would be a wall nobody asked for.
     for args in [&["--help"][..], &["list", "--help"], &["config", "--help"]] {
         let output = sandbox.deplyd(args);
@@ -439,6 +468,44 @@ fn the_reading_key_is_under_the_verbs_that_print_those_words() {
             indent(&output)
         );
     }
+}
+
+#[test]
+fn commands_that_filter_on_no_author_run_without_one() {
+    let sandbox = Sandbox::from_fixture("conventional");
+    sandbox.git(&["config", "--unset", "user.name"]);
+
+    for args in [&["list", "environments"][..], &["config"]] {
+        let output = sandbox.deplyd(args);
+        assert!(
+            output.contains("production") && !output.contains("No author"),
+            "`deplyd {}` should not need git config user.name, got:
+{}",
+            args.join(" "),
+            indent(&output)
+        );
+    }
+
+    // One change is looked up whoever wrote it.
+    for args in [&["status", "pr", "1"][..], &["status", "commit", "HEAD"]] {
+        let output = sandbox.deplyd(args);
+        assert!(
+            !output.contains("No author"),
+            "`deplyd {}` should not need git config user.name, got:
+{}",
+            args.join(" "),
+            indent(&output)
+        );
+    }
+
+    // status filters on one, so it still stops and says why.
+    let output = sandbox.deplyd(&["status"]);
+    assert!(
+        output.contains("No author to filter on"),
+        "got:
+{}",
+        indent(&output)
+    );
 }
 
 #[test]

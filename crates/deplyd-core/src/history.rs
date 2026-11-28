@@ -30,7 +30,7 @@ pub fn find_revert(repo: &Repo, commit: &str, deployed: &str) -> Vec<CommitLine>
     let range = format!("{commit}..{deployed}");
     let needle = format!("This reverts commit {commit}");
 
-    if let Ok(output) = repo.run(
+    let found = match repo.run(
         Verb::Log,
         &[
             &range,
@@ -39,13 +39,18 @@ pub fn find_revert(repo: &Repo, commit: &str, deployed: &str) -> Vec<CommitLine>
             &format!("--grep={needle}"),
         ],
     ) {
-        let found = parse_lines(&output);
-        if !found.is_empty() {
-            return found;
+        Ok(output) if output.ok => parse_lines(&output),
+        _ => {
+            repo.note_missed_read();
+            Vec::new()
         }
+    };
+    if !found.is_empty() {
+        return found;
     }
 
     let Some(subject) = repo.subject(commit) else {
+        repo.note_missed_read();
         return Vec::new();
     };
     // "feat: add export (#412)" and its revert share the words, not the PR number.
@@ -54,19 +59,37 @@ pub fn find_revert(repo: &Repo, commit: &str, deployed: &str) -> Vec<CommitLine>
         return Vec::new();
     }
 
-    repo.run(
+    let output = match repo.run(
         Verb::Log,
         &[
             &range,
             "--format=%h%x09%s",
             "--fixed-strings",
-            "--grep=Revert",
-            &format!("--grep={quoted}"),
-            "--all-match",
+            &format!("--grep=Revert \"{quoted}"),
         ],
-    )
-    .map(|output| parse_lines(&output))
-    .unwrap_or_default()
+    ) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return Vec::new();
+        }
+    };
+    parse_lines(&output)
+        .into_iter()
+        .filter(|line| reverts_subject(&line.subject, &quoted))
+        .collect()
+}
+
+/// The subject git and GitHub give a revert: `Revert "<subject>"`, which GitHub
+/// may follow with the revert's own pull request number.
+fn reverts_subject(subject: &str, quoted: &str) -> bool {
+    let Some(rest) = subject.strip_prefix("Revert \"") else {
+        return false;
+    };
+    let Some(after) = rest.strip_prefix(quoted) else {
+        return false;
+    };
+    after.starts_with('"') || after.starts_with(" (#")
 }
 
 fn strip_pr_suffix(subject: &str) -> String {
@@ -215,7 +238,24 @@ pub fn was_reverted(short_sha: &str, reverted: &[String]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::strip_pr_suffix;
+    use super::{reverts_subject, strip_pr_suffix};
+
+    #[test]
+    fn only_the_revert_form_of_a_subject_reverts_it() {
+        assert!(reverts_subject("Revert \"Update README\"", "Update README"));
+        assert!(reverts_subject(
+            "Revert \"feat: export (#412)\" (#450)",
+            "feat: export"
+        ));
+        assert!(!reverts_subject(
+            "Revert the logo and Update README",
+            "Update README"
+        ));
+        assert!(!reverts_subject(
+            "Revert \"Update README links\"",
+            "Update README"
+        ));
+    }
 
     #[test]
     fn a_squash_merge_subject_loses_its_pull_request_number() {

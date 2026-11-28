@@ -22,7 +22,7 @@ use deplyd_core::gateway::selfcheck;
 use deplyd_core::gateway::version::{Probe, ReadOnlyProbe};
 use deplyd_core::github::GitHub;
 use deplyd_core::repo::Repo;
-use deplyd_core::settings::Settings;
+use deplyd_core::settings::{Settings, settings_path};
 use deplyd_core::targets::{self, ServerCommit, TargetSet};
 use deplyd_core::verdict;
 
@@ -111,8 +111,6 @@ fn main() -> ExitCode {
         _ => {}
     }
 
-    let mut settings = Settings::load();
-
     if let Command::Watch {
         action:
             Some(
@@ -127,6 +125,23 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    if let Command::List {
+        what: ListWhat::Watchers,
+        ..
+    } = &command
+    {
+        // Housekeeping first, so what the list counts as hidden is
+        // what is actually still there.
+        deplyd_core::watchers::tidy();
+        render::watchers(&deplyd_core::watchers::all(), &deplyd_core::startup::all());
+        return ExitCode::SUCCESS;
+    }
+
+    let mut settings = match Settings::read(&settings_path()) {
+        Ok(settings) => settings,
+        Err(why) => render::stop(&why, &["Fix or remove the file, then try again.".into()]),
+    };
+
     if let Command::Hooks { action } = &command {
         hooks(&mut settings, action);
         return ExitCode::SUCCESS;
@@ -137,21 +152,13 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    if let Command::List { what, .. } = &command {
-        match what {
-            ListWhat::Watchers => {
-                // Housekeeping first, so what the list counts as hidden is
-                // what is actually still there.
-                deplyd_core::watchers::tidy();
-                render::watchers(&deplyd_core::watchers::all(), &deplyd_core::startup::all());
-                return ExitCode::SUCCESS;
-            }
-            ListWhat::Hooks => {
-                render::hooks(&settings.hooks);
-                return ExitCode::SUCCESS;
-            }
-            _ => {}
-        }
+    if let Command::List {
+        what: ListWhat::Hooks,
+        ..
+    } = &command
+    {
+        render::hooks(&settings.hooks);
+        return ExitCode::SUCCESS;
     }
 
     let repo = open_repo(&options.repo_path, &settings);
@@ -173,11 +180,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let author = if options.anyone {
-        None
-    } else {
-        Some(resolve_author(&options.author, &settings, &repo))
-    };
+    let author = author_for(&command, &options, &settings, &repo);
 
     // The flag beats the kept default beats the built-in.
     let depth = options
@@ -215,7 +218,7 @@ fn main() -> ExitCode {
     }
 
     if let Err(error) = context.select_environment(options.environment.as_deref().unwrap_or("")) {
-        stop_for_context(&error, &repo);
+        stop_for_context(&error);
     }
 
     if matches!(command, Command::Config { action: None, .. }) {
@@ -300,7 +303,7 @@ fn main() -> ExitCode {
     if matches!(
         command,
         Command::List {
-            what: ListWhat::Runs,
+            what: ListWhat::Runs { .. },
             ..
         }
     ) {
@@ -337,6 +340,11 @@ fn main() -> ExitCode {
     {
         return finished(record.as_mut(), options.json, "asked to stop", no_answer);
     }
+    // What the replaced watcher did not see is announced rather than absorbed.
+    let announce_after = replaces
+        .as_deref()
+        .and_then(|replaced| deplyd_core::watchers::find(replaced).ok())
+        .and_then(|old| old.announce_runs_after(deplyd_core::watchers::now()));
     let deadline = watch_plan
         .as_ref()
         .and_then(|plan| plan.length)
@@ -346,7 +354,8 @@ fn main() -> ExitCode {
     // refused request answers empty, and "no targets, nothing live" reads as a
     // fact about the repository when it is not - while exiting here would kill a
     // watcher that started at boot into a spent allowance.
-    let (runs, mut targets) = loop {
+    let (runs, mut targets, looked_at) = loop {
+        let looked_at = deplyd_core::watchers::now();
         let runs = collect_runs(&context, &github, &output);
         let targets = targets::build(&context, &repo, &github, &runs, &mut cache, |line| {
             output.note(line)
@@ -354,7 +363,7 @@ fn main() -> ExitCode {
         cache.save();
 
         let Some(wait) = github.rate_limited() else {
-            break (runs, targets);
+            break (runs, targets, looked_at);
         };
 
         if watch_plan.is_none() {
@@ -398,10 +407,11 @@ fn main() -> ExitCode {
             &web,
             &options,
             depth,
-            (runs, targets),
+            (runs, targets, looked_at),
             plan,
             record,
             deadline,
+            announce_after,
         );
     }
 
@@ -682,14 +692,42 @@ fn open_repo(requested: &Option<String>, settings: &Settings) -> Repo {
     }
 }
 
-fn resolve_author(requested: &Option<String>, settings: &Settings, repo: &Repo) -> String {
+/// The author a command filters on. Only status and watch filter, so only they
+/// stop without one; config shows the one it would use.
+fn author_for(
+    command: &Command,
+    options: &cli::Options,
+    settings: &Settings,
+    repo: &Repo,
+) -> Option<String> {
+    if options.anyone {
+        return None;
+    }
+    match command {
+        Command::Status {
+            change: Some(Change::Run { .. } | Change::Pr { .. } | Change::Commit { .. }),
+            ..
+        } => None,
+        Command::Status { .. } | Command::Watch { .. } => {
+            Some(resolve_author(&options.author, settings, repo))
+        }
+        Command::Config { action: None, .. } => find_author(&options.author, settings, repo),
+        _ => None,
+    }
+}
+
+fn find_author(requested: &Option<String>, settings: &Settings, repo: &Repo) -> Option<String> {
     if let Some(author) = requested.clone().filter(|a| !a.trim().is_empty()) {
-        return author;
+        return Some(author);
     }
     if let Some(author) = settings.author.clone().filter(|a| !a.trim().is_empty()) {
-        return author;
+        return Some(author);
     }
-    if let Some(author) = repo.config("user.name") {
+    repo.config("user.name")
+}
+
+fn resolve_author(requested: &Option<String>, settings: &Settings, repo: &Repo) -> String {
+    if let Some(author) = find_author(requested, settings, repo) {
         return author;
     }
 
@@ -721,17 +759,17 @@ fn build_from_deployments(
         .config("remote.origin.url")
         .is_some_and(|url| credential::parse_remote(&url).is_some());
     if !no_deploy_workflow || !on_github {
-        stop_for_context(&error, repo);
+        stop_for_context(&error);
     }
 
     let (github, _, _) = open_github(repo);
     let found = github.deployment_environments();
     if found.is_empty() {
-        stop_for_context(&error, repo);
+        stop_for_context(&error);
     }
     match Context::build_with_deployments(repo.root(), author, settings, found) {
         Ok(context) => context,
-        Err(error) => stop_for_context(&error, repo),
+        Err(error) => stop_for_context(&error),
     }
 }
 
@@ -834,8 +872,6 @@ fn read_run_id(id: Option<&String>) -> u64 {
     }
 }
 
-/// What one deploy run brought to each target it deployed: the changes since
-/// that target's deploy before it.
 /// Notes, for each target without the change, if the deploy before it had it.
 fn mark_rolled_back_targets(
     context: &Context,
@@ -847,6 +883,9 @@ fn mark_rolled_back_targets(
     report: &mut verdict::PullRequestReport,
 ) {
     let note = |line: &str| output.note(line);
+    // Targets deployed by the same run share what came before it.
+    let mut earlier_by_position: std::collections::HashMap<usize, TargetSet> =
+        std::collections::HashMap::new();
     for entry in &mut report.targets {
         if entry.status != verdict::TargetStatus::NotDeplyd {
             continue;
@@ -857,7 +896,9 @@ fn mark_rolled_back_targets(
         let Some(position) = runs.iter().position(|run| run.id == target.run_id) else {
             continue;
         };
-        let earlier = targets::build(context, repo, github, &runs[position + 1..], cache, note);
+        let earlier = earlier_by_position.entry(position).or_insert_with(|| {
+            targets::build(context, repo, github, &runs[position + 1..], cache, note)
+        });
         let Some(previous) = earlier.get(&entry.label) else {
             continue;
         };
@@ -1098,8 +1139,9 @@ fn read_interval(text: Option<&str>, fallback: u64, flag: &str) -> Duration {
     match text {
         None => Duration::from_secs(fallback),
         Some(given) => match deplyd_core::watch::parse_duration(given) {
-            Some(duration) => duration,
-            None => render::stop(
+            // Too long to add to the clock is too long to wait.
+            Some(duration) if Instant::now().checked_add(duration).is_some() => duration,
+            _ => render::stop(
                 &format!("'{given}' is not a length of time."),
                 &[format!("{flag} 30s, {flag} 5m and {flag} 2h all work.")],
             ),
@@ -1119,7 +1161,7 @@ fn watch_loop(
     web: &WebBase,
     options: &cli::Options,
     depth: usize,
-    first: (Vec<deplyd_core::github::Run>, TargetSet),
+    first: (Vec<deplyd_core::github::Run>, TargetSet, i64),
     plan: WatchPlan,
     // Set when this is the detached copy, so it can stamp its own record and
     // notice when it has been asked to stop.
@@ -1127,19 +1169,22 @@ fn watch_loop(
     // Started before the first look, so time spent waiting out a refusal before
     // the loop began is already counted against it.
     deadline: Option<Instant>,
+    // Set by `watch restart`: runs updated after this moment are news, not baseline.
+    mut announce_after: Option<i64>,
 ) -> ExitCode {
     let WatchPlan {
         until,
         every,
-        length,
+        length: _,
     } = plan;
-    let _ = length;
 
     // Progress chatter belongs to the first look only; repeating it every minute
     // would bury the events underneath it.
     let quiet = Output { json: true };
     let mut previous: Option<deplyd_core::watch::Snapshot> = None;
-    let (mut runs, mut targets) = first;
+    let (mut runs, mut targets, mut looked_at) = first;
+    let mut hooks = context.settings.hooks.clone();
+    let mut settings_unread: Option<String> = None;
 
     if !options.json {
         render::watch_opening(context, until.as_ref(), every, deadline.is_some());
@@ -1187,6 +1232,7 @@ fn watch_loop(
             }
             github.forget();
             let _ = repo.fetch_again();
+            looked_at = deplyd_core::watchers::now();
             runs = collect_runs(context, github, &quiet);
             targets = targets::build(context, repo, github, &runs, cache, |_| {});
             deplyd_core::version::ask_servers(context, probe, &mut targets);
@@ -1196,48 +1242,29 @@ fn watch_loop(
 
         let snapshot = snapshot_of(&runs, &targets, &report);
         // A look that could not read is neither news nor a baseline.
-        if look_was_whole(github) {
-            if let Some(before) = &previous {
-                // Read every look, so hooks added or removed since the watcher
-                // started count too.
-                let hooks = Settings::load().hooks;
-                for mut event in
-                    deplyd_core::watch::changes(before, &snapshot, &context.environment)
-                {
-                    let wanted = options.json || !hooks.is_empty();
-                    if wanted && event.kind == deplyd_core::watch::Kind::DeploySucceeded {
-                        event.targets =
-                            what_run_brought(context, repo, github, cache, web, &runs, &event);
-                    }
-                    render::watch_event(&event, options.json, web);
-
-                    // After the event is printed, so what deplyd saw is on
-                    // screen whatever the hooks do with it. A hook that fails is
-                    // a notification, not a step the deploy depends on.
-                    if !hooks.is_empty() {
-                        let payload = serde_json::to_string(&event).unwrap_or_default();
-                        let mut failed = Vec::new();
-
-                        for path in &hooks {
-                            let (path, outcome) = run_one_hook(path, &payload);
-                            if outcome.is_err() {
-                                failed.push((path, outcome));
-                            }
-                            // Between hooks, not after all of them: each may
-                            // take its full timeout, and a watcher that has not
-                            // stamped reads as lost - then refuses to stop.
-                            if let Some(watcher) = record.as_mut() {
-                                watcher.beat();
-                            }
-                        }
-
-                        if !failed.is_empty() && !options.json {
-                            render::hook_results(&failed, false);
-                        }
-                    }
+        let whole = look_was_whole(github, repo);
+        if whole && let Some(since) = announce_after.take() {
+            previous = Some(deplyd_core::watch::baseline_before(&snapshot, since));
+        }
+        if whole && let Some(before) = &previous {
+            // Read every look, so hooks added or removed since the watcher
+            // started count too.
+            reread_hooks(&mut hooks, &mut settings_unread);
+            for mut event in deplyd_core::watch::changes(before, &snapshot, &context.environment) {
+                let wanted = options.json || !hooks.is_empty();
+                if wanted && event.kind == deplyd_core::watch::Kind::DeploySucceeded {
+                    event.targets =
+                        what_run_brought(context, repo, github, cache, web, &runs, &event);
                 }
+                render::watch_event(&event, options.json, web);
+                kick_hooks(&hooks, &event, &mut record, options.json);
             }
-            previous = Some(snapshot);
+        }
+        if whole {
+            previous = Some(deplyd_core::watch::remember(previous.take(), snapshot));
+        }
+        if whole && let Some(watcher) = record.as_mut() {
+            watcher.last_look = Some(looked_at);
         }
 
         // Stamped every look, and the same look picks up whatever another
@@ -1285,6 +1312,7 @@ fn watch_loop(
         // it would report nothing for as long as it ran.
         github.forget();
         let _ = repo.fetch_again();
+        looked_at = deplyd_core::watchers::now();
         runs = collect_runs(context, github, &quiet);
         targets = targets::build(context, repo, github, &runs, cache, |_| {});
         deplyd_core::version::ask_servers(context, probe, &mut targets);
@@ -1347,9 +1375,6 @@ fn wait_without_going_quiet(
     }
 }
 
-/// The one way out of the loop, so a record cannot be left saying "running" for
-/// a watcher that finished. Ending on `--for` otherwise reads as "went quiet",
-/// which is what a crash says.
 /// Waits until the watcher this one replaces has stopped, and says whether this
 /// one was asked to stop in the meantime.
 fn wait_until_replaced_watcher_stops(
@@ -1366,6 +1391,9 @@ fn wait_until_replaced_watcher_stops(
     false
 }
 
+/// The one way out of the loop, so a record cannot be left saying "running" for
+/// a watcher that finished. Ending on `--for` otherwise reads as "went quiet",
+/// which is what a crash says.
 fn finished(
     record: Option<&mut deplyd_core::watchers::Watcher>,
     json: bool,
@@ -1449,9 +1477,13 @@ fn watch_reached(
 /// Whether the look just taken saw everything it reports on. A refused listing
 /// arrives as no runs at all, and absorbed as the state of the world that makes
 /// the next look find the whole repository new - one hook run per commit. Asked
-/// once a look, so one failure cannot silence the next.
-fn look_was_whole(github: &GitHub) -> bool {
-    !github.missed_a_read()
+/// once a look, so one failure cannot silence the next. A failed `git log` reads
+/// as nothing live in the same way.
+fn look_was_whole(github: &GitHub, repo: &Repo) -> bool {
+    // Both asked, so neither miss is left over for the next look.
+    let github_whole = !github.missed_a_read();
+    let repo_whole = !repo.missed_a_read();
+    github_whole && repo_whole
 }
 
 /// One look, in the shape the differ compares.
@@ -1479,6 +1511,7 @@ fn snapshot_of(
                 let key = deplyd_core::watch::RunKey {
                     deployment: run.from_deployment,
                     id: run.id,
+                    attempt: run.run_attempt,
                 };
                 (
                     key,
@@ -1543,7 +1576,7 @@ fn collect_runs(
         }
     }
 
-    runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    runs.sort_by(|a, b| b.started_at().cmp(a.started_at()));
     runs.dedup_by_key(|run| run.id);
     runs = narrow_to_environment(context, github, output, runs);
 
@@ -1552,7 +1585,7 @@ fn collect_runs(
     for environment in context.deployments_for_environment() {
         runs.extend(github.deployment_runs(&environment));
     }
-    runs.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    runs.sort_by(|a, b| b.started_at().cmp(a.started_at()));
     runs
 }
 
@@ -1567,7 +1600,15 @@ fn narrow_to_environment(
     // The API does not expose dispatch inputs, but it does record a deployment per
     // environment linking back to the run that created it.
     if !runs.is_empty() && !context.environment.is_empty() && !context.narrowed_by_name {
-        let matching = github.deployments(&context.environment);
+        // GitHub files deployments under the declared names, like `prod`.
+        let mut names = context.declared_environment_names();
+        if names.is_empty() {
+            names.push(context.environment.clone());
+        }
+        let matching: Vec<u64> = names
+            .iter()
+            .flat_map(|name| github.deployments(name))
+            .collect();
         if matching.is_empty() {
             output.note(&format!(
                 "  no deployment records for '{}'; showing runs from every environment",
@@ -1650,7 +1691,7 @@ fn stop_for_no_targets(context: &Context, targets: &TargetSet, runs: usize) -> !
     )
 }
 
-fn stop_for_context(error: &ContextError, repo: &Repo) -> ! {
+fn stop_for_context(error: &ContextError) -> ! {
     match error {
         ContextError::NoWorkflowDirectory(path) => render::stop(
             &format!("No .github/workflows found in {}", path.display()),
@@ -1706,7 +1747,6 @@ fn stop_for_context(error: &ContextError, repo: &Repo) -> ! {
                         .into(),
                 );
             }
-            let _ = repo;
             render::stop(&format!("Unknown environment '{requested}'"), &hints)
         }
     }
@@ -1782,7 +1822,7 @@ fn remember(settings: &mut Settings, what: Option<&str>, value: Option<&str>) {
                     &["Point at the root of a clone, the directory holding .git".into()],
                 );
             }
-            settings.repo_path = Some(full.to_string_lossy().into_owned());
+            settings.repo_path = Some(without_verbatim_prefix(&full.to_string_lossy()));
         }
         _ => render::stop("What should be remembered?", &usage),
     }
@@ -1799,9 +1839,24 @@ fn remember(settings: &mut Settings, what: Option<&str>, value: Option<&str>) {
             if let Some(repo) = &settings.repo_path {
                 println!("  repoPath = {repo}");
             }
+            if let Some(every) = settings.watch_every {
+                println!("  watchEvery = {every}s");
+            }
+            if let Some(depth) = settings.depth {
+                println!("  depth = {depth}");
+            }
         }
         Err(error) => render::stop(&format!("Could not save settings: {error}"), &[]),
     }
+}
+
+/// canonicalize() answers `\\?\C:\...` on Windows, which other programs and people
+/// do not read as a path.
+fn without_verbatim_prefix(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
 }
 
 /// Bare names, one per line, for the shell to complete against.
@@ -1813,7 +1868,7 @@ fn complete(repo: &Repo, settings: &Settings, what: Option<&str>) {
                 return;
             };
             for name in &context.environments {
-                println!("{name}");
+                println!("{}", term::clean(name));
             }
         }
         Some("authors") => {
@@ -1821,7 +1876,7 @@ fn complete(repo: &Repo, settings: &Settings, what: Option<&str>) {
                 return;
             };
             for (_, name) in repo.authors(&branch) {
-                println!("{name}");
+                println!("{}", term::clean(&name));
             }
         }
         _ => {}
@@ -1893,7 +1948,7 @@ fn show_reading_key(verb: Option<&str>) {
     key(
         term::WARN,
         "UNCERTAIN",
-        "a newer deploy did not complete, or the commit read badly",
+        "a newer deploy did not complete, a step failed, or the commit read badly",
     );
     key(
         term::WARN,
@@ -1939,16 +1994,22 @@ fn show_reading_key(verb: Option<&str>) {
             term::OK,
             term::OK
         );
-        println!("  0 deplyd       2 not deplyd   3 reverted");
-        println!("  4 not merged   5 no such PR   6 deplyd, but see UNCERTAIN");
-        println!("  1 deplyd could not run");
     } else {
-        println!("  0  what it waited for went live, or --for ran out");
-        // A change that can never go live is not something to wait out, so the
-        // loop stops on the verdict rather than running to the deadline.
-        println!("  2  it covers no target, so it can never go live");
-        println!("  5  no such pull request");
-        println!("  1  deplyd could not run");
+        println!(
+            "  {}watch pr{:#} and {}watch commit{:#} stop on the one status gives,",
+            term::OK,
+            term::OK,
+            term::OK,
+            term::OK
+        );
+        println!("  once it is live, cannot go live, or --for runs out:");
+    }
+    println!("  0 verified               1 deplyd");
+    println!("  2 could not run          3 not deplyd or not covered");
+    println!("  4 reverted               5 not merged");
+    println!("  6 no such PR             7 deplyd, but see UNCERTAIN");
+    if watch {
+        println!("  A watch that waits for nothing in particular exits 0.");
     }
     println!();
 }
@@ -2062,12 +2123,10 @@ fn run_boot_entry(id: Option<&str>) {
         render::stop("Which one?", &hint);
     };
     let entry = deplyd_core::startup::find(id).unwrap_or_else(|why| render::stop(&why, &hint));
+    // Turned off is not an error: systemd would mark the unit failed at every boot.
     if !entry.enabled {
-        let message = format!("{} no longer starts at boot.", entry.id);
-        render::stop(
-            &message,
-            &["Run the watch with --at-login or --at-boot again to turn it back on.".into()],
-        );
+        render::boot_entry_not_started(&entry);
+        return;
     }
     let held = deplyd_core::watchers::all();
     if let Some(running) = deplyd_core::watchers::started_by(&held, &entry.id).next() {
@@ -2230,6 +2289,7 @@ fn start_in_background(
         every_secs: plan.every.as_secs(),
         started_at: watchers::now(),
         last_seen: watchers::now(),
+        last_look: None,
         stop_requested: false,
         stopped_at: None,
         log: log.display().to_string(),
@@ -2330,6 +2390,7 @@ fn restart_watchers(id: Option<&str>) {
             pid: 0,
             started_at: watchers::now(),
             last_seen: watchers::now(),
+            last_look: None,
             stop_requested: false,
             stopped_at: None,
             log: log.display().to_string(),
@@ -2448,33 +2509,78 @@ fn run_hooks(hooks: &[String], payload: &str) -> Vec<(String, Result<String, Str
         .collect()
 }
 
-/// One hook, kicked and reported on.
-fn run_one_hook(path: &str, payload: &str) -> (String, Result<String, String>) {
-    {
-        {
-            let outcome = deplyd_core::gateway::hook::run(
-                Path::new(path),
-                payload,
-                deplyd_core::gateway::hook::DEFAULT_TIMEOUT,
-            );
-            let told = match outcome {
-                Ok(done) if done.ok() => Ok("ok".to_string()),
-                Ok(done) => {
-                    let code = done
-                        .code
-                        .map(|c| c.to_string())
-                        .unwrap_or_else(|| "signal".into());
-                    Err(if done.stderr.is_empty() {
-                        format!("exit {code}")
-                    } else {
-                        format!("exit {code}: {}", done.stderr.lines().next().unwrap_or(""))
-                    })
-                }
-                Err(error) => Err(error.to_string()),
-            };
-            (path.to_string(), told)
+/// Hands an event to every hook. Called after the event is printed, so what
+/// deplyd saw is on screen whatever the hooks do with it. A hook that fails is a
+/// notification, not a step the deploy depends on.
+/// Takes the hooks from the settings file, or keeps the last ones read when it
+/// cannot be read, saying so once per new problem.
+fn reread_hooks(hooks: &mut Vec<String>, settings_unread: &mut Option<String>) {
+    match Settings::read(&settings_path()) {
+        Ok(settings) => {
+            *hooks = settings.hooks;
+            *settings_unread = None;
+        }
+        Err(why) => {
+            if settings_unread.as_deref() != Some(why.as_str()) {
+                render::watch_settings_unread(&why);
+            }
+            *settings_unread = Some(why);
         }
     }
+}
+
+fn kick_hooks(
+    hooks: &[String],
+    event: &deplyd_core::watch::Event,
+    record: &mut Option<deplyd_core::watchers::Watcher>,
+    json: bool,
+) {
+    if hooks.is_empty() {
+        return;
+    }
+    let payload = serde_json::to_string(event).unwrap_or_default();
+    let mut failed = Vec::new();
+
+    for path in hooks {
+        let (path, outcome) = run_one_hook(path, &payload);
+        if outcome.is_err() {
+            failed.push((path, outcome));
+        }
+        // Between hooks, not after all of them: each may take its full timeout,
+        // and a watcher that has not stamped reads as lost - then refuses to stop.
+        if let Some(watcher) = record.as_mut() {
+            watcher.beat();
+        }
+    }
+
+    if !failed.is_empty() && !json {
+        render::hook_results(&failed, false);
+    }
+}
+
+/// One hook, kicked and reported on.
+fn run_one_hook(path: &str, payload: &str) -> (String, Result<String, String>) {
+    let outcome = deplyd_core::gateway::hook::run(
+        Path::new(path),
+        payload,
+        deplyd_core::gateway::hook::DEFAULT_TIMEOUT,
+    );
+    let told = match outcome {
+        Ok(done) if done.ok() => Ok("ok".to_string()),
+        Ok(done) => {
+            let code = done
+                .code
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "signal".into());
+            Err(if done.stderr.is_empty() {
+                format!("exit {code}")
+            } else {
+                format!("exit {code}: {}", done.stderr.lines().next().unwrap_or(""))
+            })
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    (path.to_string(), told)
 }
 
 /// Nothing was read, because there was nothing left to read with. Said rather
@@ -2553,6 +2659,7 @@ fn show_update() {
     println!("{}deplyd {current}{:#}", term::ACCENT, term::ACCENT);
     println!();
 
+    let latest = latest.map(|tag| term::clean(&tag));
     match latest.as_deref() {
         Some(tag) if tag.trim_start_matches('v') == current => {
             println!("  Up to date: {tag} is the newest release.");
@@ -2683,4 +2790,19 @@ fn show_self_check() {
         term::DIM
     );
     println!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_remembered_repo_is_saved_without_the_verbatim_prefix() {
+        assert_eq!(without_verbatim_prefix(r"\\?\C:\code\app"), r"C:\code\app");
+        assert_eq!(
+            without_verbatim_prefix(r"\\?\UNC\server\share\app"),
+            r"\\server\share\app"
+        );
+        assert_eq!(without_verbatim_prefix("/home/ada/app"), "/home/ada/app");
+    }
 }

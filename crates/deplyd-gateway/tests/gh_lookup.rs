@@ -42,3 +42,15 @@ fn an_enterprise_host_links_to_itself() {
         Some("https://github.example.com/acme/widgets")
     );
 }
+
+#[test]
+fn an_ssh_port_is_left_out_of_the_web_link() {
+    assert_eq!(
+        credential::web_base("ssh://git@github.com:22/acme/widgets.git").as_deref(),
+        Some("https://github.com/acme/widgets")
+    );
+    assert_eq!(
+        credential::web_base("https://github.example.com:8443/acme/widgets").as_deref(),
+        Some("https://github.example.com:8443/acme/widgets")
+    );
+}

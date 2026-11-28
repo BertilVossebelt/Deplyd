@@ -45,7 +45,11 @@ const DEPLOY_ACTIONS: &[&str] = &[
     "goreleaser/goreleaser-action",
     "pypa/gh-action-pypi-publish",
     "jreleaser/release-action",
+    "snapcore/action-publish",
 ];
+
+/// Images run with `uses: docker://`, which ship the way their action does.
+const DEPLOY_IMAGES: &[&str] = &["goreleaser/goreleaser"];
 
 /// Commands that ship something. The applying forms only: a plan is not a deploy.
 const DEPLOY_COMMANDS: &[&str] = &[
@@ -73,6 +77,8 @@ const DEPLOY_COMMANDS: &[&str] = &[
     "poetry publish",
     "dotnet nuget push",
     "mvn deploy",
+    "choco push",
+    "snapcraft upload",
 ];
 
 /// Input names that, when they carry a choice, are naming an environment.
@@ -225,7 +231,9 @@ pub fn facts_from_str(file_name: &str, text: &str) -> Result<WorkflowFacts, Yaml
 
     let mut declared_environments = Vec::new();
     for job in &jobs {
+        // One chosen at run time names no environment deplyd could list.
         if let Some(environment) = &job.environment
+            && !environment.contains("${{")
             && !declared_environments.contains(environment)
         {
             declared_environments.push(environment.clone());
@@ -271,6 +279,8 @@ fn read_jobs(document: &Node) -> Vec<JobFacts> {
                 (file.ends_with(".yml") || file.ends_with(".yaml")).then(|| file.to_string())
             });
 
+            let deploys = job_ships(job) || named_for_deploying(key, &name);
+
             JobFacts {
                 step_working_directories: step_working_directories(job),
                 key: key.clone(),
@@ -297,7 +307,7 @@ fn read_jobs(document: &Node) -> Vec<JobFacts> {
                     .get("steps")
                     .map(|steps| steps.items().len())
                     .unwrap_or(0),
-                deploys: job_ships(job),
+                deploys,
             }
         })
         .collect()
@@ -311,7 +321,7 @@ fn job_ships(job: &Node) -> bool {
     for step in steps.items() {
         if let Some(uses) = step.get_str(&["uses"]) {
             let name = uses.split('@').next().unwrap_or(uses).to_lowercase();
-            if DEPLOY_ACTIONS.contains(&name.as_str()) {
+            if DEPLOY_ACTIONS.contains(&name.as_str()) || ships_as_image(&name) {
                 return true;
             }
         }
@@ -326,6 +336,26 @@ fn job_ships(job: &Node) -> bool {
         }
     }
     false
+}
+
+/// A `docker://` image that ships, with or without its registry and tag.
+fn ships_as_image(uses: &str) -> bool {
+    let Some(image) = uses.strip_prefix("docker://") else {
+        return false;
+    };
+    let image = image.split(':').next().unwrap_or(image);
+    DEPLOY_IMAGES
+        .iter()
+        .any(|known| image == *known || image.ends_with(&format!("/{known}")))
+}
+
+/// A job that says it deploys, such as `deploy-vercel` calling a deploy hook
+/// with `curl`, which no list of commands could know.
+fn named_for_deploying(key: &str, name: &str) -> bool {
+    let words = [segments(key), segments(name)].concat();
+    words
+        .iter()
+        .any(|word| word == "deploy" || word == "deployment")
 }
 
 /// Paths a job's steps agree on, and only when they all do: two steps in
@@ -446,11 +476,6 @@ fn collect_working_directories(node: &Node, into: &mut Vec<String>) {
 /// A checkout whose `ref` comes from a dispatch input: the run's own ref then
 /// says nothing, so the log has to be read.
 fn uses_input_ref(document: &Node) -> bool {
-    fn mentions_input(value: &str) -> bool {
-        let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
-        compact.contains("${{inputs.") || compact.contains("${{github.event.inputs.")
-    }
-
     let Some(jobs) = document.get("jobs") else {
         return false;
     };
@@ -468,4 +493,9 @@ fn uses_input_ref(document: &Node) -> bool {
         }
     }
     false
+}
+
+fn mentions_input(value: &str) -> bool {
+    let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("${{inputs.") || compact.contains("${{github.event.inputs.")
 }

@@ -30,7 +30,7 @@ impl Output {
         if self.json {
             return;
         }
-        eprintln!("{DIM}{text}{DIM:#}");
+        eprintln!("{DIM}{}{DIM:#}", term::clean(text));
     }
 }
 
@@ -64,12 +64,14 @@ pub fn stop(message: &str, hints: &[String]) -> ! {
 /// code can choose one.
 pub fn refuse(message: &str, hints: &[String]) {
     eprintln!();
-    eprintln!("{BAD}{message}{BAD:#}");
+    for line in message.lines() {
+        eprintln!("{BAD}{}{BAD:#}", term::clean(line));
+    }
     if !hints.is_empty() {
         eprintln!();
     }
     for hint in hints {
-        eprintln!("{DIM}  {hint}{DIM:#}");
+        eprintln!("{DIM}  {}{DIM:#}", term::clean(hint));
     }
     eprintln!();
     let _ = std::io::stderr().flush();
@@ -142,9 +144,12 @@ pub fn target_summary(
         let scope = if target.scope.is_empty() {
             "everything".to_string()
         } else {
-            target.scope.join(", ")
+            term::clean(&target.scope.join(", "))
         };
-        println!("  {BOLD}{}{BOLD:#}  {DIM}{scope}{DIM:#}", target.label);
+        println!(
+            "  {BOLD}{}{BOLD:#}  {DIM}{scope}{DIM:#}",
+            term::clean(&target.label)
+        );
 
         verdict_line(target, repo, web, &mark);
 
@@ -153,12 +158,16 @@ pub fn target_summary(
             let label = if index == 0 { "because" } else { "" };
             field_styled(
                 label,
-                &format!("run {} {}", concern.run_id, concern.state),
+                &format!("run {} {}", concern.run_id, term::clean(&concern.state)),
                 WARN,
             );
         }
+        for (index, step) in target.failed_steps.iter().enumerate() {
+            let label = if index == 0 { "because" } else { "" };
+            field_styled(label, &format!("step failed: {}", term::clean(step)), WARN);
+        }
         if !target.sha_warning.is_empty() {
-            field_styled("because", &target.sha_warning, WARN);
+            field_styled("because", &term::clean(&target.sha_warning), WARN);
         }
         if target.sha_source == ShaSource::DeploymentRecord {
             field_styled(
@@ -197,11 +206,17 @@ pub fn target_summary(
 /// What the version endpoint said. A failed request is a note, not a warning.
 fn server_field(server: Option<&ServerCommit>) {
     match server {
-        Some(ServerCommit::Matches(commit)) => field("server", &format!("runs {commit}")),
-        Some(ServerCommit::Differs(commit)) => {
-            field_styled("because", &format!("the server runs {commit}"), WARN)
+        Some(ServerCommit::Matches(commit)) => {
+            field("server", &format!("runs {}", term::clean(commit)))
         }
-        Some(ServerCommit::Unreadable(why)) => field("server", &format!("could not ask: {why}")),
+        Some(ServerCommit::Differs(commit)) => field_styled(
+            "because",
+            &format!("the server runs {}", term::clean(commit)),
+            WARN,
+        ),
+        Some(ServerCommit::Unreadable(why)) => {
+            field("server", &format!("could not ask: {}", term::clean(why)))
+        }
         None => {}
     }
 }
@@ -371,10 +386,11 @@ pub fn runs(context: &Context, runs: &[deplyd_core::github::Run], repo: &deplyd_
         .iter()
         .map(|run| {
             // A deployment outside Actions has no run number.
+            let name = term::clean(&run.name);
             if run.from_deployment {
-                format!("{} (deployment)", run.name)
+                format!("{name} (deployment)")
             } else {
-                format!("{} #{}", run.name, run.run_number)
+                format!("{name} #{}", run.run_number)
             }
         })
         .collect();
@@ -396,7 +412,7 @@ pub fn runs(context: &Context, runs: &[deplyd_core::github::Run], repo: &deplyd_
         let id = run.id.to_string();
         let linked = term::link(&id, &run.html_url);
         let padding = " ".repeat(id_width - id.len());
-        let when = deplyd_core::when::local_minute(&run.created_at).unwrap_or_default();
+        let when = deplyd_core::when::local_minute(run.started_at()).unwrap_or_default();
         let (short, _, subject) = commit_parts(repo, &run.head_sha);
         let used = 2 + id_width + 2 + DATE_WIDTH + 2 + 1 + 2 + title_width + 2 + short.len() + 2;
         println!(
@@ -438,9 +454,12 @@ pub fn run(
         let scope = if target.scope.is_empty() {
             "everything".to_string()
         } else {
-            target.scope.join(", ")
+            term::clean(&target.scope.join(", "))
         };
-        println!("  {BOLD}{}{BOLD:#}  {DIM}{scope}{DIM:#}", target.label);
+        println!(
+            "  {BOLD}{}{BOLD:#}  {DIM}{scope}{DIM:#}",
+            term::clean(&target.label)
+        );
         verdict_line(target, repo, web, &mark);
 
         let Some(previous) = earlier.get(&target.label) else {
@@ -545,7 +564,10 @@ pub fn status(
         let pad = id_width.saturating_sub(entry.id.len());
 
         let label = if show_labels {
-            format!("{BOLD}{:<label_width$}{BOLD:#}  ", entry.label)
+            format!(
+                "{BOLD}{:<label_width$}{BOLD:#}  ",
+                term::clean(&entry.label)
+            )
         } else {
             String::new()
         };
@@ -671,13 +693,14 @@ fn unmerged(report: &PullRequestReport) {
         "OPEN" => {
             println!("{WARN}  NOT MERGED - still open, so it cannot be deployed{WARN:#}");
             if !report.branch.is_empty() {
-                println!("{DIM}  branch {}{DIM:#}", report.branch);
+                println!("{DIM}  branch {}{DIM:#}", term::clean(&report.branch));
             }
         }
         "CLOSED" => println!("{WARN}  NOT MERGED - closed without merging{WARN:#}"),
-        other => {
-            println!("{WARN}  NOT MERGED - state is {other}, with no merge commit{WARN:#}")
-        }
+        other => println!(
+            "{WARN}  NOT MERGED - state is {}, with no merge commit{WARN:#}",
+            term::clean(other)
+        ),
     }
     println!();
 }
@@ -697,13 +720,13 @@ fn not_covered(targets: &TargetSet, report: &PullRequestReport) {
             unscoped += 1;
             println!(
                 "{DIM}    {:<width$}  covers everything, yet matched nothing{DIM:#}",
-                target.label
+                term::clean(&target.label)
             );
         } else {
             println!(
                 "{DIM}    {:<width$}  covers {}{DIM:#}",
-                target.label,
-                target.scope.join(", ")
+                term::clean(&target.label),
+                term::clean(&target.scope.join(", "))
             );
         }
     }
@@ -733,7 +756,7 @@ fn not_covered(targets: &TargetSet, report: &PullRequestReport) {
         let example_label = targets
             .targets
             .first()
-            .map(|t| t.label.clone())
+            .map(|t| term::clean(&t.label))
             .unwrap_or_else(|| "API".into());
         // The first file with a directory above it: a root-level file would print an
         // empty scope.
@@ -746,6 +769,7 @@ fn not_covered(targets: &TargetSet, report: &PullRequestReport) {
                 (!text.is_empty()).then_some(text)
             })
             .or_else(|| report.files.first().cloned())
+            .map(|path| term::clean(&path))
             .unwrap_or_else(|| "src/whatever".into());
 
         println!("      \"scopes\": {{ \"{example_label}\": [\"{example_path}\"] }}");
@@ -757,13 +781,14 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
     let mark = term::glyphs();
     let deployed: String = entry.deployed_commit.chars().take(7).collect();
     let linked = term::link(&deployed, &web.commit(&entry.deployed_commit));
+    let label = term::clean(&entry.label);
     let verdict = 12;
 
     match entry.status {
         TargetStatus::NotDeplyd => {
             println!(
                 "  {BOLD}{:<width$}{BOLD:#}  {BAD}{} {:<verdict$}{BAD:#} {DIM}deployed {linked}{DIM:#}",
-                entry.label, mark.bad, "NOT DEPLYD"
+                label, mark.bad, "NOT DEPLYD"
             );
             if let Some(was_live) = &entry.was_live {
                 let short: String = was_live.commit.chars().take(7).collect();
@@ -783,7 +808,7 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
             let Some(copy) = &entry.copy else { return };
             println!(
                 "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked} {DIM}as a copy{DIM:#}",
-                entry.label,
+                label,
                 mark.ok,
                 deployed_word(entry)
             );
@@ -804,7 +829,7 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
         TargetStatus::Reverted => {
             println!(
                 "  {BOLD}{:<width$}{BOLD:#}  {BAD}{} {:<verdict$}{BAD:#} {DIM}undone before {linked}{DIM:#}",
-                entry.label, mark.bad, "REVERTED"
+                label, mark.bad, "REVERTED"
             );
             for revert in &entry.reverts {
                 let used = 2 + width + 2 + verdict + 6 + revert.commit.len() + 2;
@@ -812,7 +837,7 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
                     "  {:<width$}  {:<gap$} {BAD}by {}  {}{BAD:#}",
                     "",
                     "",
-                    revert.commit,
+                    term::clean(&revert.commit),
                     term::fit(&revert.subject, used),
                     gap = verdict + 2
                 );
@@ -824,7 +849,7 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
             if entry.uncertain {
                 println!(
                     "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked}{WARN}  {} see UNCERTAIN above{WARN:#}",
-                    entry.label,
+                    label,
                     mark.ok,
                     deployed_word(entry),
                     mark.warn
@@ -832,14 +857,14 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
             } else {
                 println!(
                     "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked}",
-                    entry.label,
+                    label,
                     mark.ok,
                     deployed_word(entry)
                 );
             }
 
             for (index, later) in entry.changed_after.iter().enumerate() {
-                let label = if index == 0 { "changed after" } else { "" };
+                let heading = if index == 0 { "changed after" } else { "" };
                 let (id, title, pull_request) =
                     deplyd_core::report::format_entry(&later.commit, &later.subject);
                 let url = match pull_request {
@@ -848,7 +873,7 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
                 };
                 let used = 2 + width + 2 + verdict + 16 + id.len() + 2;
                 println!(
-                    "  {:<width$}  {DIM}{label:<gap$} {}  {}{DIM:#}",
+                    "  {:<width$}  {DIM}{heading:<gap$} {}  {}{DIM:#}",
                     "",
                     term::link(&id, &url),
                     term::fit(&title, used),
@@ -886,6 +911,7 @@ pub fn environments(context: &Context) {
 
     for name in &context.environments {
         let matched = context.workflows_for_environment(name);
+        let shown = term::clean(name);
         let deployments: Vec<&String> = context
             .deployment_environments
             .iter()
@@ -895,21 +921,26 @@ pub fn environments(context: &Context) {
             })
             .collect();
         if deployments.is_empty() {
-            println!("  {name:<width$}  {} workflow(s)", matched.len());
+            println!("  {shown:<width$}  {} workflow(s)", matched.len());
         } else {
             println!(
-                "  {name:<width$}  {} workflow(s), {} deployment environment(s)",
+                "  {shown:<width$}  {} workflow(s), {} deployment environment(s)",
                 matched.len(),
                 deployments.len()
             );
         }
         for deployment in deployments {
-            println!("{DIM}  {:<width$}    {deployment}{DIM:#}", "");
+            println!(
+                "{DIM}  {:<width$}    {}{DIM:#}",
+                "",
+                term::clean(deployment)
+            );
         }
         for index in matched {
             println!(
                 "{DIM}  {:<width$}    {}{DIM:#}",
-                "", context.facts[index].file
+                "",
+                term::clean(&context.facts[index].file)
             );
         }
     }
@@ -927,10 +958,11 @@ pub fn config(context: &Context) {
     let selected = if context.environment.is_empty() {
         "none".to_string()
     } else {
-        context.environment.clone()
+        term::clean(&context.environment)
     };
     let environments = if context.environments.len() > 1 {
-        format!("  {DIM}(of {}){DIM:#}", context.environments.join(", "))
+        let all = term::clean(&context.environments.join(", "));
+        format!("  {DIM}(of {all}){DIM:#}")
     } else {
         String::new()
     };
@@ -963,7 +995,7 @@ pub fn config(context: &Context) {
     for (scope, files) in groups {
         for (index, file) in files.iter().enumerate() {
             let shown = if index == 0 { scope.as_str() } else { "" };
-            println!("  {shown:<ROW$} {file}");
+            println!("  {:<ROW$} {}", term::clean(shown), term::clean(file));
         }
     }
 
@@ -974,8 +1006,8 @@ pub fn config(context: &Context) {
             context.deployment_environments.len()
         );
         for name in &context.deployment_environments {
-            let label = deplyd_core::targets::deployment_label(name);
-            println!("  {label:<ROW$} {name}");
+            let label = term::clean(&deplyd_core::targets::deployment_label(name));
+            println!("  {label:<ROW$} {}", term::clean(name));
         }
     }
 
@@ -991,9 +1023,9 @@ pub fn config(context: &Context) {
             let covers = if paths.is_empty() {
                 "everything".to_string()
             } else {
-                paths.join(", ")
+                term::clean(&paths.join(", "))
             };
-            println!("  {label:<ROW$} {covers}");
+            println!("  {:<ROW$} {covers}", term::clean(label));
         }
     }
 
@@ -1014,19 +1046,19 @@ pub fn config(context: &Context) {
     println!(
         "  {:<ROW$} {}",
         "ignored jobs",
-        context.ignore_jobs.join(", ")
+        term::clean(&context.ignore_jobs.join(", "))
     );
     if !context.target_jobs.is_empty() {
         println!(
             "  {:<ROW$} {}",
             "target jobs",
-            context.target_jobs.join(", ")
+            term::clean(&context.target_jobs.join(", "))
         );
     }
     let sync_branches = if context.sync_branches().is_empty() {
         "none".to_string()
     } else {
-        context.sync_branches().join(", ")
+        term::clean(&context.sync_branches().join(", "))
     };
     println!("  {:<ROW$} {sync_branches}", "sync branches");
     let grouped = if context.group_merged_commits() {
@@ -1062,7 +1094,11 @@ pub fn config(context: &Context) {
         println!();
         let mut label = "Unreadable";
         for (file, error) in &context.unreadable {
-            println!("{WARN}{label:<LABEL$} {file}: {error}{WARN:#}");
+            println!(
+                "{WARN}{label:<LABEL$} {}: {}{WARN:#}",
+                term::clean(file),
+                term::clean(&error.to_string())
+            );
             label = "";
         }
         println!(
@@ -1079,7 +1115,7 @@ pub fn config(context: &Context) {
         for index in unclaimed {
             println!(
                 "{WARN}{label:<LABEL$} {}{WARN:#}",
-                context.facts[index].file
+                term::clean(&context.facts[index].file)
             );
             label = "";
         }
@@ -1113,7 +1149,7 @@ pub fn authors(repo: &deplyd_core::repo::Repo) {
     println!();
     println!("{ACCENT}Authors (commit count, name) on {branch}{ACCENT:#}");
     for (count, name) in repo.authors(&branch) {
-        println!("  {count:>6}  {name}");
+        println!("  {count:>6}  {}", term::clean(&name));
     }
     println!();
     println!(
@@ -1176,15 +1212,11 @@ pub fn watch_event(event: &deplyd_core::watch::Event, json: bool, web: &WebBase)
         deplyd_core::watch::Kind::ChangeLive => (mark.ok, OK),
     };
 
-    let linked = if event.url.is_empty() {
-        event.id.clone()
-    } else {
-        term::link(&event.id, &event.url)
-    };
+    let linked = term::link(&event.id, &event.url);
     let who = if event.author.is_empty() {
         String::new()
     } else {
-        format!("  {DIM}{}{DIM:#}", event.author)
+        format!("  {DIM}{}{DIM:#}", term::clean(&event.author))
     };
     let _ = web;
 
@@ -1192,8 +1224,8 @@ pub fn watch_event(event: &deplyd_core::watch::Event, json: bool, web: &WebBase)
         "  {DIM}{}{DIM:#}  {colour}{glyph} {:<8}{colour:#}  {BOLD}{}{BOLD:#}  {linked}  {}{who}",
         now_hms(),
         event.kind.as_str().split('.').next_back().unwrap_or(""),
-        event.label,
-        event.title
+        term::clean(&event.label),
+        term::clean(&event.title)
     );
     let _ = std::io::stdout().flush();
 }
@@ -1207,6 +1239,15 @@ pub fn watch_paused(wait: std::time::Duration) {
         wait.as_secs()
     );
     let _ = std::io::stdout().flush();
+}
+
+/// On stderr, so a JSON watch keeps its stdout clean.
+pub fn watch_settings_unread(why: &str) {
+    eprintln!(
+        "  {DIM}{}  {}; the hooks read before are kicked until it is fixed{DIM:#}",
+        now_hms(),
+        term::clean(why)
+    );
 }
 
 pub fn watch_closing(reason: &str) {
@@ -1330,7 +1371,11 @@ pub fn hook_results(results: &[(String, Result<String, String>)], loud: bool) {
     for (path, outcome) in results {
         match outcome {
             Ok(_) => println!("  {OK}{}{OK:#}  {DIM}{path}{DIM:#}", mark.ok),
-            Err(why) => println!("  {BAD}{}{BAD:#}  {path}\n     {BAD}{why}{BAD:#}", mark.bad),
+            Err(why) => println!(
+                "  {BAD}{}{BAD:#}  {path}\n     {BAD}{}{BAD:#}",
+                mark.bad,
+                term::clean(why)
+            ),
         }
     }
     if loud {
@@ -1596,7 +1641,7 @@ pub fn watcher_log(watcher: &deplyd_core::watchers::Watcher) {
         println!("  {DIM}... {from} earlier line(s){DIM:#}");
     }
     for line in &lines[from..] {
-        println!("  {line}");
+        println!("  {}", term::clean(line));
     }
     println!();
 }
@@ -1634,6 +1679,17 @@ pub fn boot_entry_started(entry: &deplyd_core::startup::Entry) {
     println!();
     println!("  {DIM}{}{DIM:#}", describe_boot_watch(&entry.args));
     println!("  {DIM}deplyd list watchers shows it once it has taken its first look.{DIM:#}");
+    println!();
+}
+
+pub fn boot_entry_not_started(entry: &deplyd_core::startup::Entry) {
+    println!();
+    println!(
+        "{} no longer starts at boot, so nothing was started.",
+        entry.id
+    );
+    println!();
+    println!("  {DIM}Run the watch with --at-login or --at-boot again to turn it back on.{DIM:#}");
     println!();
 }
 

@@ -79,14 +79,32 @@ pub fn width() -> Option<usize> {
     terminal_size::terminal_size().map(|(terminal_size::Width(w), _)| w as usize)
 }
 
+/// Text from outside deplyd, such as a commit subject or a hook's complaint,
+/// without the control characters that would let it move the cursor or rewrite
+/// the terminal, or the direction marks that would make it read as other text.
+pub fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || *c == '\t')
+        .filter(|c| !is_direction_mark(*c))
+        .collect()
+}
+
+fn is_direction_mark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 /// Cuts text to fit, marking where it was cut.
 pub fn truncate(text: &str, room: usize) -> String {
     if room == 0 {
         return String::new();
     }
+    let text = clean(text);
     let characters: Vec<char> = text.chars().collect();
     if characters.len() <= room {
-        return text.to_string();
+        return text;
     }
     if room == 1 {
         return "…".to_string();
@@ -100,7 +118,7 @@ pub fn fit(text: &str, used: usize) -> String {
     match width() {
         Some(total) => fit_to(text, used, total),
         // Not a terminal, so nothing wraps.
-        None => text.to_string(),
+        None => clean(text),
     }
 }
 
@@ -127,10 +145,11 @@ pub fn links_supported() -> bool {
 
 /// An OSC 8 hyperlink, or the text alone where that would be noise.
 pub fn link(text: &str, url: &str) -> String {
+    let text = clean(text);
     if url.is_empty() || !links_supported() {
-        return text.to_string();
+        return text;
     }
-    format!("\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\")
+    format!("\x1b]8;;{}\x1b\\{text}\x1b]8;;\x1b\\", clean(url))
 }
 
 /// A `file://` address for a local file, so a terminal link opens it.
@@ -209,6 +228,26 @@ mod tests {
         // The columns before the title can exceed the terminal on their own.
         let fitted = fit_to("a subject", 200, 80);
         assert!(!fitted.is_empty());
+    }
+
+    #[test]
+    fn text_from_outside_cannot_drive_the_terminal() {
+        let title = "fix: \u{1b}]0;owned\u{7} it\u{9b}2J\tdone\n";
+        assert_eq!(clean(title), "fix: ]0;owned it2J\tdone");
+        assert!(!truncate(title, 80).contains('\u{1b}'));
+        assert!(!fit_to(title, 0, 80).contains('\u{7}'));
+    }
+
+    #[test]
+    fn direction_marks_cannot_reorder_what_is_shown() {
+        let title = "fix \u{202e}cod.exe\u{202c} \u{2066}a\u{2069}\u{200f}\u{061c}b";
+        assert_eq!(clean(title), "fix cod.exe ab");
+        assert_eq!(clean("caf\u{e9} \u{5d0}"), "caf\u{e9} \u{5d0}");
+    }
+
+    #[test]
+    fn a_link_cannot_carry_escapes() {
+        assert_eq!(link("PR #1\u{1b}[2J", ""), "PR #1[2J");
     }
 
     #[test]
