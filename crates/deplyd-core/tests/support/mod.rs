@@ -138,6 +138,11 @@ impl Sandbox {
         ]);
     }
 
+    /// Points `origin/main` at HEAD, as a fetch would, so there is a default branch.
+    pub fn set_default_branch(&self) {
+        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+
     fn git(&self, args: &[&str]) {
         self.run_git(args);
     }
@@ -208,6 +213,8 @@ pub struct StubGitHub {
     /// Every route asked for, in order, so a test can assert on what was *not* asked
     /// as well as what was.
     asked: std::sync::Mutex<Vec<String>>,
+    /// Routes that cannot be reached at all, as a dropped connection would.
+    unreachable: Vec<String>,
 }
 
 impl StubGitHub {
@@ -273,6 +280,18 @@ impl StubGitHub {
         self
     }
 
+    /// Answers `key` with a body that is not JSON, as a response cut short would.
+    pub fn garbled(mut self, key: &str) -> Self {
+        self.answers
+            .insert(key.to_string(), "{\"jobs\": [".to_string());
+        self
+    }
+
+    pub fn unreachable(mut self, key: &str) -> Self {
+        self.unreachable.push(key.to_string());
+        self
+    }
+
     pub fn asked_for(&self) -> Vec<String> {
         self.asked.lock().map(|a| a.clone()).unwrap_or_default()
     }
@@ -300,6 +319,9 @@ impl Transport for StubGitHub {
         if let Ok(mut asked) = self.asked.lock() {
             asked.push(key.clone());
         }
+        if self.unreachable.contains(&key) {
+            return Err(HttpError::Transport("connection reset".to_string()));
+        }
         match self.answers.get(&key) {
             Some(document) => Ok(document.clone()),
             // A route nobody set up answers 404, which is what GitHub would say and
@@ -309,6 +331,15 @@ impl Transport for StubGitHub {
                 route: key,
             }),
         }
+    }
+}
+
+/// A stub the test keeps a hold of, so it can see what was asked once GitHub owns it.
+pub struct SharedStub(pub std::sync::Arc<StubGitHub>);
+
+impl Transport for SharedStub {
+    fn get(&self, route: &Route, owner: &str, repo: &str) -> Result<String, HttpError> {
+        self.0.get(route, owner, repo)
     }
 }
 

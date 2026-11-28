@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::gateway::http::{HttpError, Route, Transport};
 
@@ -42,6 +43,12 @@ pub struct Run {
     /// When the run last changed, which for a finished run is when it finished.
     #[serde(default)]
     pub updated_at: String,
+    /// When the latest attempt started. A re-run keeps its `created_at` but gets a
+    /// new start, so this is what orders runs by when they deployed.
+    #[serde(default)]
+    pub run_started_at: Option<String>,
+    #[serde(default = "first_attempt")]
+    pub run_attempt: u64,
 
     /// Filled in by deplyd, not by GitHub: which workflow file this run came from.
     #[serde(skip)]
@@ -61,7 +68,15 @@ pub struct Actor {
     pub login: String,
 }
 
+fn first_attempt() -> u64 {
+    1
+}
+
 impl Run {
+    pub fn started_at(&self) -> &str {
+        self.run_started_at.as_deref().unwrap_or(&self.created_at)
+    }
+
     pub fn actor(&self) -> String {
         self.triggering_actor
             .as_ref()
@@ -120,6 +135,16 @@ impl Job {
         self.steps
             .iter()
             .filter(|step| step.conclusion.as_deref() == Some("skipped"))
+            .map(|step| step.name.clone())
+            .collect()
+    }
+
+    /// Steps that failed in a job that still succeeded: `continue-on-error` lets
+    /// a failed step through.
+    pub fn failed_steps(&self) -> Vec<String> {
+        self.steps
+            .iter()
+            .filter(|step| step.conclusion.as_deref() == Some("failure"))
             .map(|step| step.name.clone())
             .collect()
     }
@@ -251,6 +276,30 @@ impl GitHub {
         if let Ok(mut held) = self.missed.lock() {
             *held = true;
         }
+    }
+
+    /// The body of a GET, or None with the miss remembered when a later look could
+    /// get it. A 4xx other than a rate limit is GitHub's answer - an expired log
+    /// stays gone - so it is not a missed read.
+    fn read(&self, route: &Route) -> Option<String> {
+        match self.get(route) {
+            Ok(body) => Some(body),
+            Err(HttpError::Status { code, .. }) if (400..500).contains(&code) => None,
+            Err(_) => {
+                self.note_missed_read();
+                None
+            }
+        }
+    }
+
+    /// Parses a body, remembering a miss when it does not parse: a body cut short
+    /// would otherwise read as an empty list.
+    fn parse<T: DeserializeOwned>(&self, body: &str) -> Option<T> {
+        let parsed = serde_json::from_str(body).ok();
+        if parsed.is_none() {
+            self.note_missed_read();
+        }
+        parsed
     }
 
     /// Forgets what it has been told. A watcher asks the same questions on
@@ -404,9 +453,8 @@ impl GitHub {
         }
 
         let jobs = self
-            .get(&Route::RunJobs { run_id })
-            .ok()
-            .and_then(|body| serde_json::from_str::<JobsResponse>(&body).ok())
+            .read(&Route::RunJobs { run_id })
+            .and_then(|body| self.parse::<JobsResponse>(&body))
             .map(|parsed| parsed.jobs)
             .unwrap_or_default();
 
@@ -451,9 +499,8 @@ impl GitHub {
     }
 
     fn fetch_jobs_uncached(&self, run_id: u64) -> Vec<Job> {
-        self.get(&Route::RunJobs { run_id })
-            .ok()
-            .and_then(|body| serde_json::from_str::<JobsResponse>(&body).ok())
+        self.read(&Route::RunJobs { run_id })
+            .and_then(|body| self.parse::<JobsResponse>(&body))
             .map(|parsed| parsed.jobs)
             .unwrap_or_default()
     }
@@ -468,7 +515,7 @@ impl GitHub {
             return found.clone();
         }
 
-        let log = self.get(&Route::JobLog { job_id }).ok();
+        let log = self.read(&Route::JobLog { job_id });
         if let Ok(mut caches) = self.caches.lock() {
             caches.logs.insert(job_id, log.clone());
         }
@@ -490,7 +537,7 @@ impl GitHub {
         };
 
         let deployments: Vec<Deployment> = match self.get(&route) {
-            Ok(body) => serde_json::from_str(&body).unwrap_or_default(),
+            Ok(body) => self.parse(&body).unwrap_or_default(),
             Err(_) => {
                 self.note_missed_read();
                 Vec::new()
@@ -506,14 +553,8 @@ impl GitHub {
                     .iter()
                     .map(|deployment| {
                         scope.spawn(move || {
-                            let statuses: Vec<DeploymentStatus> = self
-                                .get(&Route::DeploymentStatuses {
-                                    deployment_id: deployment.id,
-                                    limit: 5,
-                                })
-                                .ok()
-                                .and_then(|body| serde_json::from_str(&body).ok())
-                                .unwrap_or_default();
+                            let statuses =
+                                self.deployment_statuses(deployment.id).unwrap_or_default();
                             (deployment, statuses)
                         })
                     })
@@ -574,7 +615,7 @@ impl GitHub {
             limit: 100,
         };
         let deployments: Vec<Deployment> = match self.get(&route) {
-            Ok(body) => serde_json::from_str(&body).unwrap_or_default(),
+            Ok(body) => self.parse(&body).unwrap_or_default(),
             Err(_) => {
                 self.note_missed_read();
                 Vec::new()
@@ -593,7 +634,9 @@ impl GitHub {
 
         let mut found = Vec::new();
         for deployment in newest {
-            let statuses = self.deployment_statuses(deployment.id);
+            let Some(statuses) = self.deployment_statuses(deployment.id) else {
+                continue;
+            };
             if !made_by_actions(&statuses) {
                 found.push(deployment.environment.clone());
             }
@@ -615,12 +658,21 @@ impl GitHub {
             limit: DEPLOYMENTS_PER_ENVIRONMENT,
         };
         let deployments: Vec<Deployment> = match self.get(&route) {
-            Ok(body) => serde_json::from_str(&body).unwrap_or_default(),
+            Ok(body) => self.parse(&body).unwrap_or_default(),
             Err(_) => {
                 self.note_missed_read();
                 Vec::new()
             }
         };
+
+        // Only what the latest listing still names, so a long-lived watcher's memory
+        // stays the size of one listing per environment.
+        if let Ok(mut settled) = self.settled_deployments.lock() {
+            settled.retain(|id, run| {
+                !run.name.eq_ignore_ascii_case(environment)
+                    || deployments.iter().any(|listed| listed.id == *id)
+            });
+        }
 
         let mut runs: Vec<Run> = Vec::new();
         for chunk in deployments.chunks(MAX_IN_FLIGHT) {
@@ -645,7 +697,8 @@ impl GitHub {
         runs
     }
 
-    /// One deployment as a run, or None when Actions made it.
+    /// One deployment as a run, or None when Actions made it or its statuses could
+    /// not be read.
     fn deployment_run(&self, deployment: &Deployment) -> Option<Run> {
         if let Ok(settled) = self.settled_deployments.lock()
             && let Some(found) = settled.get(&deployment.id)
@@ -653,7 +706,7 @@ impl GitHub {
             return Some(found.clone());
         }
 
-        let statuses = self.deployment_statuses(deployment.id);
+        let statuses = self.deployment_statuses(deployment.id)?;
         if made_by_actions(&statuses) {
             return None;
         }
@@ -666,14 +719,15 @@ impl GitHub {
         Some(run)
     }
 
-    fn deployment_statuses(&self, deployment_id: u64) -> Vec<DeploymentStatus> {
-        self.get(&Route::DeploymentStatuses {
+    /// None when they could not be read: no statuses would read as a deployment
+    /// still queued.
+    fn deployment_statuses(&self, deployment_id: u64) -> Option<Vec<DeploymentStatus>> {
+        let route = Route::DeploymentStatuses {
             deployment_id,
             limit: 5,
-        })
-        .ok()
-        .and_then(|body| serde_json::from_str(&body).ok())
-        .unwrap_or_default()
+        };
+        let body = self.read(&route)?;
+        self.parse(&body)
     }
 
     /// The commit a deployment record names for a run, if one has been seen.
@@ -790,6 +844,8 @@ fn run_from_deployment(deployment: &Deployment, newest: Option<&DeploymentStatus
         run_number: 0,
         triggering_actor: deployment.creator.clone(),
         updated_at,
+        run_started_at: None,
+        run_attempt: 1,
         workflow_file: deployment.environment.clone(),
         workflow_token: crate::detect::token(&deployment.environment),
         needs_log: false,
@@ -953,6 +1009,49 @@ mod tests {
             Some(123)
         );
         assert_eq!(run_id_from_log_url("https://example.com/nothing"), None);
+    }
+
+    /// Lists whichever deployment ids it is told to, each a finished Vercel deploy.
+    struct Listing(Mutex<Vec<u64>>);
+
+    impl Transport for Listing {
+        fn get(&self, route: &Route, _owner: &str, _repo: &str) -> Result<String, HttpError> {
+            match route {
+                Route::Deployments { .. } => {
+                    let ids = self.0.lock().map(|ids| ids.clone()).unwrap_or_default();
+                    let listed: Vec<String> = ids
+                        .iter()
+                        .map(|id| {
+                            format!(r#"{{"id":{id},"sha":"abc","environment":"Production"}}"#)
+                        })
+                        .collect();
+                    Ok(format!("[{}]", listed.join(",")))
+                }
+                _ => Ok(r#"[{"state":"success"}]"#.to_string()),
+            }
+        }
+    }
+
+    #[test]
+    fn settled_deployments_no_longer_listed_are_forgotten() {
+        let github = GitHub::new(
+            Box::new(Listing(Mutex::new(vec![1, 2, 3]))),
+            "acme".into(),
+            "widgets".into(),
+        );
+        assert_eq!(github.deployment_runs("Production").len(), 3);
+
+        let github = GitHub {
+            http: Box::new(Listing(Mutex::new(vec![3, 4]))),
+            ..github
+        };
+        github.forget();
+        assert_eq!(github.deployment_runs("Production").len(), 2);
+
+        let settled = github.settled_deployments.lock().expect("lock");
+        let mut kept: Vec<u64> = settled.keys().copied().collect();
+        kept.sort_unstable();
+        assert_eq!(kept, vec![3, 4]);
     }
 
     #[test]

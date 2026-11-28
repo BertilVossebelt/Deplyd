@@ -90,8 +90,12 @@ pub fn records(
         }
     }
 
-    let Ok(output) = repo.run(Verb::Log, &args) else {
-        return Ok(Vec::new());
+    let output = match repo.run(Verb::Log, &args) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return Ok(Vec::new());
+        }
     };
 
     Ok(output
@@ -231,7 +235,10 @@ impl Status {
         sync_branches: &[String],
         cache: &mut Cache,
     ) {
-        let since = oldest(&self.live);
+        // Nothing listed is nothing to group, and no limit would walk every merge.
+        let Some(since) = oldest(&self.live) else {
+            return;
+        };
         let mut merged = Vec::new();
         for target in targets {
             merged.extend(merged_pull_requests(repo, &target.sha, since, cache));
@@ -318,7 +325,10 @@ fn group_range(
     sync_branches: &[String],
     cache: &mut Cache,
 ) -> Vec<Entry> {
-    let merged = merged_pull_requests(repo, range, oldest(&entries), cache);
+    let Some(since) = oldest(&entries) else {
+        return entries;
+    };
+    let merged = merged_pull_requests(repo, range, since, cache);
     cache.save();
     group_by_pull_request(entries, merged, sync_branches)
 }
@@ -328,8 +338,8 @@ fn pending_range(repo: &Repo, target: &Target) -> Option<String> {
     Some(format!("{}..{}", target.sha, branch))
 }
 
-fn oldest(entries: &[Entry]) -> i64 {
-    entries.iter().map(|entry| entry.when).min().unwrap_or(0)
+fn oldest(entries: &[Entry]) -> Option<i64> {
+    entries.iter().map(|entry| entry.when).min()
 }
 
 /// Pull requests merged with a merge commit since a moment, found by the subject
@@ -349,8 +359,12 @@ fn merged_pull_requests(
         "--format=%H%x09%h%x09%ct%x09%s%x09%b%x1e",
         revision,
     ];
-    let Ok(output) = repo.run(Verb::Log, &args) else {
-        return Vec::new();
+    let output = match repo.run(Verb::Log, &args) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return Vec::new();
+        }
     };
 
     let mut found = Vec::new();
@@ -402,8 +416,12 @@ fn commits_in_merge(repo: &Repo, merge: &str, cache: &mut Cache) -> Vec<String> 
         return known.to_vec();
     }
     let range = format!("{merge}^1..{merge}^2");
-    let Ok(output) = repo.run(Verb::Log, &["--no-merges", "--format=%H", &range]) else {
-        return Vec::new();
+    let output = match repo.run(Verb::Log, &["--no-merges", "--format=%H", &range]) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return Vec::new();
+        }
     };
     let commits: Vec<String> = output.lines().into_iter().map(str::to_string).collect();
     cache.remember_merge_commits(merge, &commits);
@@ -648,11 +666,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_author_is_refused() {
-        // git log --author='' matches everyone, reporting the team's work as one
-        // person's. Asking for everyone is spelled None.
-        let repo = crate::repo::Repo::discover(std::path::Path::new(".")).expect("a repo");
-        assert!(records(&repo, &["HEAD"], &[], "API", Some("   ")).is_err());
-        assert!(records(&repo, &["HEAD"], &[], "API", None).is_ok());
+    fn an_empty_list_has_no_oldest_moment() {
+        assert_eq!(oldest(&[]), None);
     }
 }

@@ -44,12 +44,17 @@ pub struct LiveChange {
 }
 
 /// A run, or a deployment made outside Actions. Their ids come from separate
-/// counters, so the id alone could name both.
+/// counters, so the id alone could name both. A re-run keeps its id, so the
+/// attempt tells it apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RunKey {
     pub deployment: bool,
     pub id: u64,
+    pub attempt: u64,
 }
+
+/// How many runs a watcher keeps in mind after they leave the list GitHub returns.
+pub const RUNS_REMEMBERED: usize = 500;
 
 /// One look at the repository. Ordered maps, so two looks compare in the same
 /// order every time.
@@ -155,6 +160,42 @@ pub fn changes(before: &Snapshot, after: &Snapshot, environment: &str) -> Vec<Ev
     events
 }
 
+/// The snapshot the next look is compared with: `after`, plus the runs `before`
+/// knew that `after` no longer lists, so a run coming back into view is not news.
+pub fn remember(before: Option<Snapshot>, mut after: Snapshot) -> Snapshot {
+    let Some(before) = before else {
+        return after;
+    };
+    for (key, state) in before.runs {
+        after.runs.entry(key).or_insert(state);
+    }
+
+    let excess = after.runs.len().saturating_sub(RUNS_REMEMBERED);
+    if excess > 0 {
+        let mut by_age: Vec<(String, RunKey)> = after
+            .runs
+            .iter()
+            .map(|(key, state)| (state.updated_at.clone(), *key))
+            .collect();
+        by_age.sort();
+        for (_, key) in by_age.into_iter().take(excess) {
+            after.runs.remove(&key);
+        }
+    }
+    after
+}
+
+/// A first look without the runs updated after `since`, a moment in seconds, so
+/// comparing the look with it announces those runs and nothing else.
+pub fn baseline_before(snapshot: &Snapshot, since: i64) -> Snapshot {
+    let mut baseline = snapshot.clone();
+    baseline.runs.retain(|_, state| {
+        let updated = state.updated_at.parse::<jiff::Timestamp>();
+        !updated.is_ok_and(|at| at.as_second() > since)
+    });
+    baseline
+}
+
 fn run_event(key: RunKey, state: &RunState, first_seen: bool, environment: &str) -> Event {
     let kind = match (state.finished(), state.went_well()) {
         (false, _) => Kind::DeployStarted,
@@ -202,7 +243,8 @@ pub fn parse_duration(text: &str) -> Option<std::time::Duration> {
         _ => return None,
     };
     let value: u64 = digits.trim().parse().ok()?;
-    (value > 0).then(|| std::time::Duration::from_secs(value * each))
+    let seconds = value.checked_mul(each)?;
+    (value > 0).then(|| std::time::Duration::from_secs(seconds))
 }
 
 /// Which commits of a snapshot are live. Used by a watcher told to wait for one.
@@ -325,6 +367,7 @@ mod tests {
                     let key = RunKey {
                         deployment: false,
                         id: *id,
+                        attempt: 1,
                     };
                     (key, run.clone())
                 })
@@ -344,6 +387,22 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn a_restart_announces_only_runs_updated_after_the_last_look() {
+        let mut older = run("completed", Some("success"));
+        older.updated_at = "2026-11-28T10:00:00Z".into();
+        let mut newer = run("completed", Some("failure"));
+        newer.updated_at = "2026-11-28T12:00:00Z".into();
+        let look = snapshot(&[(1, older), (2, newer)], &[("abc1234", "PR #1")]);
+        let since: jiff::Timestamp = "2026-11-28T11:00:00Z".parse().unwrap();
+
+        let baseline = baseline_before(&look, since.as_second());
+        let events = changes(&baseline, &look, "");
+        assert_eq!(events.len(), 1, "got {events:?}");
+        assert_eq!(events[0].id, "2");
+        assert_eq!(events[0].kind, Kind::DeployFailed);
     }
 
     #[test]
@@ -367,6 +426,11 @@ mod tests {
         assert_eq!(parse_duration(""), None);
         assert_eq!(parse_duration("5x"), None);
         assert_eq!(parse_duration("-5m"), None);
+    }
+
+    #[test]
+    fn a_duration_too_long_to_count_is_refused_not_a_panic() {
+        assert_eq!(parse_duration("9999999999999999h"), None);
     }
 
     #[test]
@@ -440,10 +504,12 @@ mod tests {
         let run_key = RunKey {
             deployment: false,
             id: 7,
+            attempt: 1,
         };
         let deployment_key = RunKey {
             deployment: true,
             id: 7,
+            attempt: 1,
         };
         after
             .runs
@@ -465,5 +531,60 @@ mod tests {
         let before = snapshot(&[], &[("aaa", "PR #1"), ("bbb", "PR #2")]);
         let after = snapshot(&[], &[("aaa", "PR #1")]);
         assert!(changes(&before, &after, "production").is_empty());
+    }
+
+    #[test]
+    fn a_run_that_drops_out_and_comes_back_is_not_news_again() {
+        let first = snapshot(&[(1, run("completed", Some("success")))], &[]);
+        let gone = snapshot(&[(2, run("completed", Some("success")))], &[]);
+        let back = snapshot(
+            &[
+                (1, run("completed", Some("success"))),
+                (2, run("completed", Some("success"))),
+            ],
+            &[],
+        );
+
+        let kept = remember(Some(first), gone);
+        assert!(changes(&kept, &back, "production").is_empty());
+    }
+
+    #[test]
+    fn a_re_run_is_a_new_deploy() {
+        let before = snapshot(&[(1, run("completed", Some("success")))], &[]);
+        let mut after = Snapshot::default();
+        let again = RunKey {
+            deployment: false,
+            id: 1,
+            attempt: 2,
+        };
+        after.runs.insert(again, run("completed", Some("success")));
+
+        let kept = remember(Some(before), Snapshot::default());
+        let events = changes(&kept, &after, "production");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, Kind::DeploySucceeded);
+    }
+
+    #[test]
+    fn what_is_remembered_is_bounded_and_drops_the_oldest() {
+        let mut many = Snapshot::default();
+        for id in 0..RUNS_REMEMBERED as u64 + 10 {
+            let mut state = run("completed", Some("success"));
+            state.updated_at = format!("2026-11-28T14:{id:05}Z");
+            let key = RunKey {
+                deployment: false,
+                id,
+                attempt: 1,
+            };
+            many.runs.insert(key, state);
+        }
+
+        let kept = remember(Some(many), Snapshot::default());
+        assert_eq!(kept.runs.len(), RUNS_REMEMBERED);
+        assert!(
+            !kept.runs.keys().any(|key| key.id < 10),
+            "the oldest go first"
+        );
     }
 }

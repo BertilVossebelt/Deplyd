@@ -134,6 +134,43 @@ fn a_listing_that_answered_is_not_a_missed_read() {
 }
 
 #[test]
+fn jobs_that_could_not_be_reached_are_a_missed_read() {
+    let stub = StubGitHub::new().unreachable("jobs:100");
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+
+    assert!(github.jobs(100).is_empty());
+    assert!(github.missed_a_read());
+}
+
+#[test]
+fn jobs_that_do_not_parse_are_a_missed_read() {
+    let stub = StubGitHub::new().garbled("jobs:100");
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+
+    assert!(github.jobs(100).is_empty());
+    assert!(github.missed_a_read());
+}
+
+#[test]
+fn a_log_github_no_longer_has_is_an_answer_not_a_missed_read() {
+    let github = GitHub::new(Box::new(StubGitHub::new()), "acme".into(), "widgets".into());
+
+    assert!(github.job_log(7).is_none());
+    assert!(!github.missed_a_read());
+}
+
+#[test]
+fn a_deployment_whose_statuses_could_not_be_reached_is_left_out_not_queued() {
+    let stub = StubGitHub::new()
+        .deployments("production", &[(5, &"a".repeat(40))])
+        .unreachable("statuses:5");
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+
+    assert!(github.deployment_runs("production").is_empty());
+    assert!(github.missed_a_read());
+}
+
+#[test]
 fn a_plain_workflow_deploys_the_runs_own_commit() {
     let world = World::new("plain", PLAIN_WORKFLOW);
     let deployed = world.sandbox.head();
@@ -185,12 +222,19 @@ fn a_branch_input_workflow_takes_the_commit_from_the_job_log() {
     let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
     let context = world.context("production");
     let runs = runs_for(&github, "deploy-production.yml", true);
-    let set = build_targets(&context, &world.repo, &github, &runs);
+    let temp = TempCache::new("input-ref");
+    let mut cache = temp.open();
+    let set = targets::build(&context, &world.repo, &github, &runs, &mut cache, |_| {});
 
     let target = &set.targets[0];
     assert_eq!(target.sha, older, "the log wins over the run's own ref");
     assert_eq!(target.sha_source, ShaSource::RunLog);
-    assert!(target.sha_is_exact);
+    assert!(target.sha_is_exact, "one checkout line is exact");
+    assert_eq!(
+        cache.len(),
+        1,
+        "an exact reading of a finished run is remembered"
+    );
 }
 
 #[test]
@@ -364,6 +408,39 @@ fn skipped_steps_are_recorded_on_the_target() {
         set.targets[0].skipped,
         vec!["Build bundle", "Warm cache"],
         "skipped steps are named, because changes to them are not live"
+    );
+}
+
+#[test]
+fn a_failed_step_in_a_job_that_succeeded_makes_the_target_uncertain() {
+    let world = World::new("failed-step", PLAIN_WORKFLOW);
+    let deployed = world.sandbox.head();
+
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(107, "2026-01-02T00:00:00Z", &deployed)],
+        )
+        .jobs(
+            107,
+            &[StubJob::deploy(910, "deploy-api").with_steps(vec![
+                ("Checkout", "success"),
+                ("Migrate", "failure"),
+                ("Publish", "success"),
+            ])],
+        );
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+
+    let target = &set.targets[0];
+    assert_eq!(target.failed_steps, vec!["Migrate"]);
+    assert_eq!(
+        target.state(),
+        "uncertain",
+        "still a target, not undeployed"
     );
 }
 
@@ -569,6 +646,10 @@ fn a_pull_request_nobody_can_see_is_not_found() {
 
     assert_eq!(report.status, Status::NotFound);
     assert_eq!(verdict::exit_code(report.status, report.uncertain), 6);
+    assert!(
+        !world.repo.missed_a_read(),
+        "git answered: none has the number"
+    );
 }
 
 #[test]
@@ -1105,4 +1186,168 @@ fn without_sync_branches_nothing_is_hidden() {
         cache.branch_for_pull_request(1).is_none(),
         "nothing was looked up"
     );
+}
+
+#[test]
+fn a_deployment_record_is_found_under_the_name_the_job_declares() {
+    let workflow = INPUT_REF_WORKFLOW.replace("name: production", "name: prod");
+    let world = World::new("declared-name", &workflow);
+    let deployed = world.sandbox.head();
+
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(
+                110,
+                "2026-01-02T00:00:00Z",
+                &"f".repeat(40),
+            )],
+        )
+        .jobs(110, &[StubJob::deploy(911, "deploy-api")])
+        .log(911, &["nothing useful here"])
+        .deployments("prod", &[(17, &deployed)])
+        .deployment_statuses(17, 110);
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    assert_eq!(context.declared_environment_names(), vec!["prod"]);
+    let runs = runs_for(&github, "deploy-production.yml", true);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+
+    let target = &set.targets[0];
+    assert_eq!(target.sha, deployed);
+    assert_eq!(target.sha_source, ShaSource::DeploymentRecord);
+}
+
+#[test]
+fn no_log_is_read_for_a_job_the_walk_turns_down() {
+    let world = World::new("plan-filter", INPUT_REF_WORKFLOW);
+    let deployed = world.sandbox.head();
+
+    let stub = std::sync::Arc::new(
+        StubGitHub::new()
+            .runs(
+                "deploy-production.yml",
+                &[StubRun::success(111, "2026-01-02T00:00:00Z", &deployed)],
+            )
+            .jobs(
+                111,
+                &[
+                    StubJob::deploy(912, "compile"),
+                    StubJob::deploy(913, "deploy-api"),
+                ],
+            )
+            .log(912, &[&deployed])
+            .log(913, &[&deployed]),
+    );
+
+    let github = GitHub::new(
+        Box::new(support::SharedStub(stub.clone())),
+        "acme".into(),
+        "widgets".into(),
+    );
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", true);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+
+    assert!(set.ignored_jobs["compile"].contains("ships"));
+    let asked = stub.asked_for();
+    assert!(asked.contains(&"log:913".to_string()), "asked: {asked:?}");
+    assert!(
+        !asked.contains(&"log:912".to_string()),
+        "a job turned down later needs no log: {asked:?}"
+    );
+}
+
+#[test]
+fn the_fallback_for_a_pull_request_skips_its_revert() {
+    let world = World::new("fallback-revert", PLAIN_WORKFLOW);
+    let change = world
+        .sandbox
+        .commit("services/api/feature.txt", "new", "feat: a thing (#12)");
+    let revert = world
+        .sandbox
+        .empty_commit("Revert \"feat: a thing (#12)\" (#13)");
+    world.sandbox.set_default_branch();
+    let deployed = world.sandbox.head();
+
+    // No pull request route, so the API answers 404 and the fallback runs.
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(112, "2026-01-05T00:00:00Z", &deployed)],
+        )
+        .jobs(112, &[StubJob::deploy(914, "deploy-api")]);
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+
+    let report = verdict::pull_request_report(&context, &world.repo, &github, &set, 12);
+    assert_eq!(report.commit, change, "the change, not its revert");
+
+    let report = verdict::pull_request_report(&context, &world.repo, &github, &set, 13);
+    assert_eq!(
+        report.commit, revert,
+        "the revert is found by its own number"
+    );
+}
+
+#[test]
+fn a_subject_that_only_mentions_revert_does_not_revert() {
+    let world = World::new("not-a-revert", PLAIN_WORKFLOW);
+    let change = world.sandbox.commit("README.md", "one", "Update README");
+    world
+        .sandbox
+        .empty_commit("Revert the logo and Update README links");
+    let after = world.sandbox.head();
+    assert!(deplyd_core::history::find_revert(&world.repo, &change, &after).is_empty());
+
+    world.sandbox.empty_commit("Revert \"Update README\"");
+    let reverted = world.sandbox.head();
+    let found = deplyd_core::history::find_revert(&world.repo, &change, &reverted);
+    assert_eq!(found.len(), 1, "the hand-written revert is still found");
+}
+
+#[test]
+fn a_revert_search_git_could_not_run_is_a_missed_read() {
+    let world = World::new("revert-failed", PLAIN_WORKFLOW);
+    let change = world.sandbox.commit("README.md", "one", "Update README");
+    let unknown = "0".repeat(40);
+
+    assert!(deplyd_core::history::find_revert(&world.repo, &change, &unknown).is_empty());
+    assert!(world.repo.missed_a_read(), "git failing is not 'no revert'");
+
+    let head = world.sandbox.head();
+    assert!(deplyd_core::history::find_revert(&world.repo, &change, &head).is_empty());
+    assert!(!world.repo.missed_a_read());
+}
+
+#[test]
+fn an_empty_author_is_refused() {
+    // git log --author='' matches everyone, reporting the team's work as one
+    // person's. Asking for everyone is spelled None.
+    let world = World::new("empty-author", PLAIN_WORKFLOW);
+    let records = |author| deplyd_core::report::records(&world.repo, &["HEAD"], &[], "API", author);
+    assert!(records(Some("   ")).is_err());
+    assert!(records(None).is_ok());
+}
+
+#[test]
+fn a_git_log_that_failed_is_a_missed_read_not_an_empty_history() {
+    let world = World::new("log-failed", PLAIN_WORKFLOW);
+    let unknown = "0".repeat(40);
+
+    let found = deplyd_core::report::records(&world.repo, &[&unknown], &[], "API", None);
+    assert!(found.expect("not an author problem").is_empty());
+    assert!(
+        world.repo.missed_a_read(),
+        "git failing is not 'no commits'"
+    );
+    assert!(!world.repo.missed_a_read(), "asking clears it");
+
+    let found = deplyd_core::report::records(&world.repo, &["HEAD"], &[], "API", None);
+    assert_eq!(found.expect("records").len(), 1);
+    assert!(!world.repo.missed_a_read());
 }

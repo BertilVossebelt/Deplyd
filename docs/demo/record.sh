@@ -24,15 +24,12 @@ root=$(cd "$here/../.." && pwd)
 # frame with scratch directories.
 if [ -d /c ] && [ -w /c ]; then work="/c/deplyd-demo"; else work="${TMPDIR:-/tmp}/deplyd-demo"; fi
 
-# Whichever build is newest: an old release binary lying around would otherwise
-# be preferred over the debug build you just made.
+# The debug build: release builds ignore DEPLYD_STUB_DIR.
 bin=""
-for cand in "$root/target/release/deplyd" "$root/target/release/deplyd.exe" \
-            "$root/target/debug/deplyd" "$root/target/debug/deplyd.exe"; do
-  [ -f "$cand" ] || continue
-  if [ -z "$bin" ] || [ "$cand" -nt "$bin" ]; then bin="$cand"; fi
+for cand in "$root/target/debug/deplyd" "$root/target/debug/deplyd.exe"; do
+  [ -f "$cand" ] && bin="$cand"
 done
-[ -n "$bin" ] || { echo "build deplyd first: cargo build --release"; exit 1; }
+[ -n "$bin" ] || { echo "build deplyd first: cargo build (release builds ignore DEPLYD_STUB_DIR)"; exit 1; }
 echo "deplyd: $bin"
 
 sh "$here/build-demo.sh" "$work" >/dev/null

@@ -80,7 +80,32 @@ fn the_linux_file_is_a_unit_systemd_will_enable() {
         );
     }
     assert!(
-        body.contains(&format!("ExecStart={EXE} watch start abc123")),
+        body.contains(&format!("ExecStart=\"{EXE}\" watch start abc123")),
+        "got {body}"
+    );
+}
+
+#[test]
+fn a_path_with_spaces_stays_one_argument_in_the_unit() {
+    let (_, body) = os_file(Platform::Linux, "abc123", "/opt/my tools/deplyd");
+    assert!(
+        body.contains("ExecStart=\"/opt/my tools/deplyd\" watch start abc123"),
+        "got {body}"
+    );
+
+    // % is a systemd specifier and $ a variable, so both are doubled.
+    let (_, body) = os_file(Platform::Linux, "abc123", "/opt/100%/$HOME/de\"plyd");
+    assert!(
+        body.contains(r#"ExecStart="/opt/100%%/$$HOME/de\"plyd" watch start"#),
+        "got {body}"
+    );
+}
+
+#[test]
+fn a_path_with_xml_characters_is_escaped_in_the_plist() {
+    let (_, body) = os_file(Platform::MacOs, "abc123", "/Users/a&b/<x>/\"q'/deplyd");
+    assert!(
+        body.contains("<string>/Users/a&amp;b/&lt;x&gt;/&quot;q&apos;/deplyd</string>"),
         "got {body}"
     );
 }

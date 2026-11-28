@@ -28,6 +28,10 @@ pub const KEEP_FOR: i64 = 30 * 24 * 60 * 60;
 /// is one `request_stop` then refuses to stop.
 const SHORTEST_GRACE: i64 = 90;
 
+/// How far back a restarted watcher announces what the one it replaced did not
+/// see, in seconds. A day: anything older is a flood, not news.
+pub const ANNOUNCE_AT_MOST: i64 = 24 * 60 * 60;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Watcher {
     pub id: String,
@@ -42,6 +46,10 @@ pub struct Watcher {
     pub started_at: i64,
     /// Bumped every look, which is what says it is still going.
     pub last_seen: i64,
+    /// When the runs of its last whole look were read. None for records written
+    /// before deplyd kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_look: Option<i64>,
     /// Set by `watchers stop`, read by the watcher itself.
     #[serde(default)]
     pub stop_requested: bool,
@@ -94,11 +102,9 @@ impl Watcher {
     }
 
     pub fn save(&self) -> std::io::Result<()> {
-        let directory = directory();
-        std::fs::create_dir_all(&directory)?;
         let text = serde_json::to_string_pretty(self)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        std::fs::write(self.path(), text)
+        crate::gateway::files::replace_privately(&self.path(), text.as_bytes())
     }
 
     /// Takes on whatever another process wrote since this one loaded the record,
@@ -115,6 +121,7 @@ impl Watcher {
     /// Stamps the file and says whether someone has asked it to stop. Read
     /// before the write: the other order only ever sees what we just wrote.
     pub fn beat(&mut self) -> bool {
+        let _held = hold_records();
         let on_disk = load(&self.path());
         self.absorb(on_disk.as_ref(), now());
         let _ = self.save();
@@ -123,8 +130,16 @@ impl Watcher {
 
     /// Marks it finished. The record stays, until `tidy` decides otherwise.
     pub fn mark_stopped(&mut self) {
+        let _held = hold_records();
         self.stopped_at = Some(now());
         let _ = self.save();
+    }
+
+    /// From when a watcher replacing this one should announce runs: this one's
+    /// last whole look, unless that was too long ago to be news.
+    pub fn announce_runs_after(&self, at: i64) -> Option<i64> {
+        let looked = self.last_look.unwrap_or(self.last_seen);
+        (at.saturating_sub(looked) <= ANNOUNCE_AT_MOST).then_some(looked)
     }
 
     /// When it finished, as far as the record can say: when it stopped, or the
@@ -179,6 +194,22 @@ pub fn directory() -> PathBuf {
     crate::settings::config_directory().join("watchers")
 }
 
+/// Held while a record is read and written back, so a stop request written in
+/// between is not lost. Released on drop. None when locking fails, so a watcher
+/// that cannot lock still beats.
+fn hold_records() -> Option<std::fs::File> {
+    let directory = directory();
+    crate::gateway::files::create_private_directory(&directory).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(directory.join("records.lock"))
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
 pub fn load(path: &Path) -> Option<Watcher> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
@@ -229,6 +260,7 @@ pub fn find(id: &str) -> Result<Watcher, String> {
 
 /// Asks a watcher to stop. It notices on its next look, not now.
 pub fn request_stop(id: &str) -> Result<Watcher, String> {
+    let _held = hold_records();
     let mut watcher = find(id)?;
     if !watcher.is_live() {
         return Err(format!("{} is not running.", watcher.id));

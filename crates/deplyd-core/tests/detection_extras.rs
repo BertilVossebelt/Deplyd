@@ -350,3 +350,33 @@ fn dates_are_shown_in_one_timezone_whatever_the_commit_recorded() {
         "what is shown must order the same as what happened"
     );
 }
+
+#[test]
+fn a_workflow_that_cannot_be_read_is_named_not_dropped() {
+    let sandbox = support::Sandbox::new("unreadable-workflow");
+    sandbox.workflow("deploy.yml", support::PLAIN_WORKFLOW);
+    let broken = sandbox.path().join(".github/workflows/release.yml");
+    std::fs::write(&broken, b"name: \xff\xfe\n").expect("write");
+
+    let context = deplyd_core::context::Context::build(
+        &sandbox.path(),
+        None,
+        deplyd_core::settings::Settings::default(),
+    )
+    .expect("the readable workflow is enough");
+
+    let names: Vec<&str> = context
+        .unreadable
+        .iter()
+        .map(|(file, _)| file.as_str())
+        .collect();
+    assert_eq!(names, vec!["release.yml"]);
+    assert!(
+        context.unreadable[0]
+            .1
+            .to_string()
+            .contains("could not be read"),
+        "got: {}",
+        context.unreadable[0].1
+    );
+}

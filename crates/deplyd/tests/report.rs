@@ -50,6 +50,41 @@ fn deployed(skipped: &[&str]) -> Deployed {
 }
 
 #[test]
+fn a_title_cannot_send_the_terminal_escape_sequences() {
+    let world = deployed(&[]);
+    world.sandbox.stub(
+        "pr-101.json",
+        &merged_pr_json(101, r"the first \u001b]0;owned\u0007thing", &world.inside),
+    );
+    let (output, _) = world
+        .sandbox
+        .deplyd_stubbed(&["status", "pr", "101", "-A", "Ada Lovelace"]);
+
+    assert!(output.contains("the first ]0;ownedthing"), "got:\n{output}");
+    assert!(
+        !output.contains('\u{1b}') && !output.contains('\u{7}'),
+        "got:\n{output:?}"
+    );
+}
+
+#[test]
+fn names_from_the_repository_cannot_send_escape_sequences_either() {
+    let world = deployed(&[]);
+    world.sandbox.write(
+        ".deplyd.json",
+        r#"{ "scopes": { "API\u001b]0;owned\u0007": ["services/api\u202e"] } }"#,
+    );
+    world.sandbox.commit("add settings");
+
+    let (output, _) = world.sandbox.deplyd_stubbed(&["config"]);
+    assert!(output.contains("API]0;owned"), "got:\n{output}");
+    assert!(
+        !output.contains('\u{1b}') && !output.contains('\u{7}') && !output.contains('\u{202e}'),
+        "got:\n{output:?}"
+    );
+}
+
+#[test]
 fn a_change_inside_the_deploy_reads_as_deployd_and_exits_one() {
     let world = deployed(&[]);
     let (output, code) =
@@ -102,7 +137,7 @@ fn a_server_running_another_commit_reads_as_uncertain() {
     with_version(&world);
     world
         .sandbox
-        .stub(VERSION_STUB, r#"{ "commit": "1234567" }"#);
+        .stub(VERSION_STUB, r#"{ "commit": "abc1234" }"#);
 
     let (output, code) =
         world
@@ -110,7 +145,7 @@ fn a_server_running_another_commit_reads_as_uncertain() {
             .deplyd_stubbed(&["status", "pr", "101", "-A", "Ada Lovelace"]);
 
     assert!(output.contains("UNCERTAIN"), "got:\n{output}");
-    assert!(output.contains("the server runs 1234567"), "got:\n{output}");
+    assert!(output.contains("the server runs abc1234"), "got:\n{output}");
     assert_eq!(code, 7);
 }
 
@@ -138,6 +173,35 @@ fn a_change_after_the_deploy_reads_as_not_deployd_and_exits_three() {
             .deplyd_stubbed(&["status", "pr", "102", "-A", "Ada Lovelace"]);
 
     assert!(output.contains("NOT DEPLYD"), "got:\n{output}");
+    assert_eq!(code, 3);
+}
+
+#[test]
+fn a_rollback_by_re_running_an_older_deploy_is_what_is_live() {
+    let world = deployed(&[]);
+    // Run 500 was made first but re-run last, so it deployed after run 510.
+    world.sandbox.stub(
+        "runs-deploy-production.yml.json",
+        &format!(
+            "{{\"workflow_runs\":[              {{\"id\":510,\"created_at\":\"2026-09-24T11:00:00Z\",\"run_started_at\":\"2026-09-24T11:00:00Z\",                \"html_url\":\"https://github.invalid/x/510\",\"status\":\"completed\",                \"conclusion\":\"success\",\"head_sha\":\"{after}\"}},              {{\"id\":500,\"created_at\":\"2026-09-24T10:00:00Z\",\"run_started_at\":\"2026-09-24T12:00:00Z\",                \"run_attempt\":2,\"html_url\":\"https://github.invalid/x/500\",\"status\":\"completed\",                \"conclusion\":\"success\",\"head_sha\":\"{deployed}\"}}]}}",
+            after = world.after,
+            deployed = world.deployed_sha
+        ),
+    );
+    world
+        .sandbox
+        .stub("jobs-510.json", &jobs_json(9010, "deploy-api", &[]));
+
+    let (output, code) =
+        world
+            .sandbox
+            .deplyd_stubbed(&["status", "pr", "102", "-A", "Ada Lovelace"]);
+
+    assert!(
+        output.contains("NOT DEPLYD"),
+        "got:
+{output}"
+    );
     assert_eq!(code, 3);
 }
 

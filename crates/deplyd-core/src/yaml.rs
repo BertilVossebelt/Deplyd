@@ -80,6 +80,9 @@ pub struct YamlError {
 
 impl fmt::Display for YamlError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.line == 0 {
+            return write!(f, "{}", self.reason);
+        }
         write!(
             f,
             "line {}: {} - {}",
@@ -133,7 +136,9 @@ fn scan(text: &str) -> Result<Vec<Line>, YamlError> {
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if trimmed == "---" || trimmed == "..." {
+        let indent = raw.len() - trimmed.len();
+        // Only at column 0: indented, it is text inside a block scalar.
+        if indent == 0 && (trimmed == "---" || trimmed == "...") {
             // A second document would change which jobs deplyd believes exist.
             if lines.is_empty() {
                 continue;
@@ -145,7 +150,6 @@ fn scan(text: &str) -> Result<Vec<Line>, YamlError> {
             });
         }
 
-        let indent = raw.len() - trimmed.len();
         let (dash, content, content_indent) = if trimmed == "-" {
             (true, String::new(), indent + 1)
         } else if let Some(rest) = trimmed.strip_prefix("- ") {
@@ -245,7 +249,7 @@ impl Parser {
             // so the mapping rules below would reject it on its own value.
             if split_key(&content).is_none() {
                 self.at += 1;
-                items.push(inline_value(&content, number)?);
+                items.push(inline_value(&content, number, depth)?);
                 continue;
             }
 
@@ -296,7 +300,7 @@ impl Parser {
                     _ => Node::Null,
                 }
             } else {
-                inline_value(&rest, number)?
+                inline_value(&rest, number, depth)?
             };
 
             if !entries.iter().any(|(existing, _)| *existing == key) {
@@ -335,9 +339,11 @@ fn check_supported(content: &str, number: usize) -> Result<(), YamlError> {
     for (marker, description) in UNSUPPORTED {
         let found = match *marker {
             // An anchor or alias is a token of its own; "&&" in a run line is not.
-            "&" => starts_token(content, '&'),
-            "*" => starts_token(content, '*'),
-            _ => content.contains(marker),
+            "&" => starts_token(content, "&"),
+            "*" => starts_token(content, "*"),
+            "!!" => content.starts_with("!!") || starts_token(content, "!!"),
+            // Only a complex key at the start of the line; "Ready? Go" is text.
+            _ => content.starts_with(marker) || content == marker.trim_end(),
         };
         if found {
             return Err(YamlError {
@@ -351,7 +357,7 @@ fn check_supported(content: &str, number: usize) -> Result<(), YamlError> {
 }
 
 /// Whether a value position begins with the given marker character.
-fn starts_token(content: &str, marker: char) -> bool {
+fn starts_token(content: &str, marker: &str) -> bool {
     let Some((_, rest)) = split_key(content) else {
         return false;
     };
@@ -401,7 +407,14 @@ fn block_scalar_style(rest: &str) -> Option<bool> {
     None
 }
 
-fn inline_value(rest: &str, number: usize) -> Result<Node, YamlError> {
+fn inline_value(rest: &str, number: usize, depth: usize) -> Result<Node, YamlError> {
+    if depth > MAX_DEPTH {
+        return Err(YamlError {
+            line: number,
+            reason: format!("nested more than {MAX_DEPTH} deep"),
+            text: rest.into(),
+        });
+    }
     let text = rest.trim();
 
     if text.starts_with('[') {
@@ -415,7 +428,7 @@ fn inline_value(rest: &str, number: usize) -> Result<Node, YamlError> {
         let inner = &text[1..text.len() - 1];
         let mut items = Vec::new();
         for piece in split_flow(inner) {
-            items.push(inline_value(piece.trim(), number)?);
+            items.push(inline_value(piece.trim(), number, depth + 1)?);
         }
         return Ok(Node::Seq(items));
     }
@@ -438,7 +451,7 @@ fn inline_value(rest: &str, number: usize) -> Result<Node, YamlError> {
                     text: piece.to_string(),
                 });
             };
-            entries.push((key, inline_value(value.trim(), number)?));
+            entries.push((key, inline_value(value.trim(), number, depth + 1)?));
         }
         return Ok(Node::Map(entries));
     }

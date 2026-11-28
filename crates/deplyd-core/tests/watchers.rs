@@ -1,5 +1,8 @@
 //! What a watcher's record says about it, and what it will not do.
 
+mod support;
+
+use deplyd_core::settings::Settings;
 use deplyd_core::watchers::{State, Watcher};
 
 fn record(every: u64, quiet_for: i64) -> Watcher {
@@ -13,6 +16,7 @@ fn record(every: u64, quiet_for: i64) -> Watcher {
         every_secs: every,
         started_at: now - 600,
         last_seen: now - quiet_for,
+        last_look: None,
         stop_requested: false,
         stopped_at: None,
         log: "/tmp/repo.log".into(),
@@ -236,4 +240,72 @@ fn a_boot_entry_is_matched_to_the_watcher_it_started_while_that_runs() {
             .is_none(),
         "a stopped watcher leaves its entry waiting for the next boot"
     );
+}
+
+#[test]
+fn a_settings_file_that_does_not_parse_is_an_error_and_is_not_overwritten() {
+    let file = support::TempCache::new("broken-settings");
+    let broken = r#"{"hooks": ["/bin/notify"],"#;
+    std::fs::write(file.path(), broken).expect("write");
+
+    assert!(Settings::read(&file.path()).is_err());
+    assert!(Settings::default().save_to(&file.path()).is_err());
+    let kept = std::fs::read_to_string(file.path()).expect("read");
+    assert_eq!(kept, broken, "the hooks in it must survive");
+}
+
+#[test]
+fn a_settings_file_that_cannot_be_read_is_an_error_and_is_not_overwritten() {
+    let file = support::TempCache::new("unreadable-settings");
+    let unreadable = b"{\"hooks\": [\"/bin/notify\xff\"]}";
+    std::fs::write(file.path(), unreadable).expect("write");
+
+    assert!(Settings::read(&file.path()).is_err());
+    assert!(Settings::default().save_to(&file.path()).is_err());
+    let kept = std::fs::read(file.path()).expect("read");
+    assert_eq!(kept, unreadable, "the hooks in it must survive");
+}
+
+#[test]
+fn no_settings_file_is_the_defaults() {
+    let file = support::TempCache::new("no-settings");
+    assert_eq!(Settings::read(&file.path()), Ok(Settings::default()));
+}
+
+#[test]
+fn a_replacement_announces_from_the_last_look_unless_it_is_too_old() {
+    let now = deplyd_core::watchers::now();
+    let recent = record(60, 120);
+    assert_eq!(recent.announce_runs_after(now), Some(recent.last_seen));
+
+    let ancient = record(60, deplyd_core::watchers::ANNOUNCE_AT_MOST + 1);
+    assert_eq!(
+        ancient.announce_runs_after(now),
+        None,
+        "a day old is a flood"
+    );
+}
+
+#[test]
+fn a_replacement_announces_from_the_last_whole_look_not_the_last_heartbeat() {
+    let now = deplyd_core::watchers::now();
+    let mut beating = record(60, 5);
+    beating.last_look = Some(now - 300);
+    assert_eq!(beating.announce_runs_after(now), Some(now - 300));
+
+    beating.last_look = Some(now - deplyd_core::watchers::ANNOUNCE_AT_MOST - 1);
+    assert_eq!(
+        beating.announce_runs_after(now),
+        None,
+        "a day old is a flood"
+    );
+}
+
+#[test]
+fn a_record_written_before_last_look_still_loads() {
+    let text = r#"{"id":"abc123","pid":42,"repo":"/tmp/repo","every_secs":60,
+        "started_at":1,"last_seen":2,"log":""}"#;
+    let old: Watcher = serde_json::from_str(text).expect("parse");
+    assert_eq!(old.last_look, None);
+    assert_eq!(old.announce_runs_after(2), Some(2));
 }

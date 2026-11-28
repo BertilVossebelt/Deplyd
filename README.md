@@ -100,12 +100,12 @@ short list that applies to it.
 
 | Option                    | Taken by                                                                     |
 |---------------------------|------------------------------------------------------------------------------|
-| `-E, --environment <env>` | `status`, `watch`, `config`; a prefix will do                                |
-| `-A, --author <name>`     | the same, default `git config user.name`                                     |
+| `-E, --environment <env>` | `status`, `watch`, `config`, `list runs`; a prefix will do                   |
+| `-A, --author <name>`     | `status`, `watch`, `config`; default `git config user.name`                  |
 | `--anyone`                | the same, every author rather than yours                                     |
 | `-D, --depth <n>`         | `status`, `watch`; how far back, default 200                                 |
-| `-T, --take <n>`          | `status`, `watch`; how many to list, default 10                              |
-| `-S, --skip <n>`          | `status`, `watch`; skip this many, for paging                                |
+| `-T, --take <n>`          | `status`; how many to list, default 10                                       |
+| `-S, --skip <n>`          | `status`; skip this many, for paging                                         |
 | `-J, --json`              | `status`, `watch`; machine-readable output                                   |
 | `--repo-path <path>`      | anything that opens a repo, default the cwd                                  |
 | `-F, --force`             | `config init`, to rewrite a file that exists                                 |

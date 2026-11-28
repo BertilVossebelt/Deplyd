@@ -446,11 +446,6 @@ fn collect_working_directories(node: &Node, into: &mut Vec<String>) {
 /// A checkout whose `ref` comes from a dispatch input: the run's own ref then
 /// says nothing, so the log has to be read.
 fn uses_input_ref(document: &Node) -> bool {
-    fn mentions_input(value: &str) -> bool {
-        let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
-        compact.contains("${{inputs.") || compact.contains("${{github.event.inputs.")
-    }
-
     let Some(jobs) = document.get("jobs") else {
         return false;
     };
@@ -468,4 +463,9 @@ fn uses_input_ref(document: &Node) -> bool {
         }
     }
     false
+}
+
+fn mentions_input(value: &str) -> bool {
+    let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("${{inputs.") || compact.contains("${{github.event.inputs.")
 }

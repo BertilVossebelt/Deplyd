@@ -5,6 +5,13 @@ use std::path::{Path, PathBuf};
 use crate::gateway::Denied;
 use crate::gateway::git::{ReadOnlyGit, Verb};
 
+const FETCH_ARGS: &[&str] = &[
+    "origin",
+    "--quiet",
+    "--no-auto-maintenance",
+    "--no-write-fetch-head",
+];
+
 #[derive(Debug)]
 pub enum RepoError {
     NotARepository(PathBuf),
@@ -63,6 +70,8 @@ pub struct Repo {
     /// Costly on a large repository, so once per run.
     fetched: std::cell::Cell<bool>,
     default_branch: std::cell::RefCell<Option<String>>,
+    /// Set when a read failed and was handed on as an empty one.
+    missed: std::cell::Cell<bool>,
 }
 
 impl Repo {
@@ -91,6 +100,7 @@ impl Repo {
             root: PathBuf::from(root),
             fetched: std::cell::Cell::new(false),
             default_branch: std::cell::RefCell::new(None),
+            missed: std::cell::Cell::new(false),
         })
     }
 
@@ -100,6 +110,16 @@ impl Repo {
 
     pub fn has_fetched(&self) -> bool {
         self.fetched.get()
+    }
+
+    /// Whether a read failed since this was last asked, clearing as it answers. A
+    /// failed `git log` arrives as no commits and looks like nothing live.
+    pub fn missed_a_read(&self) -> bool {
+        self.missed.replace(false)
+    }
+
+    pub(crate) fn note_missed_read(&self) {
+        self.missed.set(true);
     }
 
     pub fn run(&self, verb: Verb, args: &[&str]) -> Result<Output, RepoError> {
@@ -131,7 +151,7 @@ impl Repo {
             return Ok(false);
         }
         self.fetched.set(true);
-        self.run(Verb::Fetch, &["origin", "--quiet"])?;
+        self.run(Verb::Fetch, FETCH_ARGS)?;
         Ok(true)
     }
 
@@ -139,7 +159,7 @@ impl Repo {
     /// a watcher needs the remote's news every time round the loop.
     pub fn fetch_again(&self) -> Result<(), RepoError> {
         self.fetched.set(true);
-        self.run(Verb::Fetch, &["origin", "--quiet"])?;
+        self.run(Verb::Fetch, FETCH_ARGS)?;
         Ok(())
     }
 
