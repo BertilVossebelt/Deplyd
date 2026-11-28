@@ -307,7 +307,7 @@ fixes.
     {
       "environment": "production",
       "target": "API",
-        "url": "https://api.example.com/version",
+      "url": "https://api.example.com/version",
       "field": "build.commit"
     },
     {
