@@ -304,11 +304,16 @@ fixes.
   "syncBranches": ["main", "staging"],
   "groupMergedCommits": true,
   "verify": [
-    { 
+    {
       "environment": "production",
       "target": "API",
-      "url": "https://api.example.com/version",
+        "url": "https://api.example.com/version",
       "field": "build.commit"
+    },
+    {
+      "environment": "production",
+      "target": "WEB",
+      "url": "https://www.example.com/version.txt"
     }
   ]
 }
