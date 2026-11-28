@@ -233,6 +233,7 @@ impl Status {
         repo: &Repo,
         targets: &[Target],
         sync_branches: &[String],
+        github: &GitHub,
         cache: &mut Cache,
     ) {
         // Nothing listed is nothing to group, and no limit would walk every merge.
@@ -243,6 +244,7 @@ impl Status {
         for target in targets {
             merged.extend(merged_pull_requests(repo, &target.sha, since, cache));
         }
+        find_missing_branches(&mut merged, sync_branches, github, cache);
         cache.save();
 
         let live = std::mem::take(&mut self.live);
@@ -265,6 +267,7 @@ impl Status {
 struct MergedPullRequest {
     number: u32,
     title: String,
+    /// Empty when neither the merge subject nor GitHub said which branch it was.
     branch: String,
     /// The merge commit, short like the rows' shas.
     sha: String,
@@ -288,12 +291,13 @@ pub fn group_pending(
     repo: &Repo,
     target: &Target,
     sync_branches: &[String],
+    github: &GitHub,
     cache: &mut Cache,
 ) -> Vec<Entry> {
     let Some(range) = pending_range(repo, target) else {
         return entries;
     };
-    group_range(entries, repo, &range, sync_branches, cache)
+    group_range(entries, repo, &range, sync_branches, github, cache)
 }
 
 /// The changes in a target's scope that a deploy brought: in the commit it
@@ -312,10 +316,11 @@ pub fn group_deployed(
     previous: &str,
     target: &Target,
     sync_branches: &[String],
+    github: &GitHub,
     cache: &mut Cache,
 ) -> Vec<Entry> {
     let range = format!("{previous}..{}", target.sha);
-    group_range(entries, repo, &range, sync_branches, cache)
+    group_range(entries, repo, &range, sync_branches, github, cache)
 }
 
 fn group_range(
@@ -323,12 +328,14 @@ fn group_range(
     repo: &Repo,
     range: &str,
     sync_branches: &[String],
+    github: &GitHub,
     cache: &mut Cache,
 ) -> Vec<Entry> {
     let Some(since) = oldest(&entries) else {
         return entries;
     };
-    let merged = merged_pull_requests(repo, range, since, cache);
+    let mut merged = merged_pull_requests(repo, range, since, cache);
+    find_missing_branches(&mut merged, sync_branches, github, cache);
     cache.save();
     group_by_pull_request(entries, merged, sync_branches)
 }
@@ -343,7 +350,8 @@ fn oldest(entries: &[Entry]) -> Option<i64> {
 }
 
 /// Pull requests merged with a merge commit since a moment, found by the subject
-/// GitHub writes: "Merge pull request #412 from acme/feature".
+/// GitHub writes: "Merge pull request #412 from acme/feature", or the pull request
+/// title when the repository is set to use that: "Add export (#412)".
 fn merged_pull_requests(
     repo: &Repo,
     revision: &str,
@@ -375,21 +383,28 @@ fn merged_pull_requests(
         else {
             continue;
         };
-        let Some((number, branch)) = parse_merge_subject(subject) else {
-            continue;
-        };
         let body = parts.next().unwrap_or_default();
-        let title = body
-            .lines()
-            .map(str::trim)
-            .find(|line| !line.is_empty())
-            .unwrap_or(subject);
+        let (number, title, branch) = if let Some((number, branch)) = parse_merge_subject(subject) {
+            let title = body
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or(subject);
+            // A merge commit proves the pull request was merged, which the cache asks.
+            cache.remember_pull_request_branch(number, &branch);
+            (number, title.to_string(), branch)
+        } else {
+            let (_, title, number) = format_entry(sha, subject);
+            let Some(number) = number else {
+                continue;
+            };
+            let branch = cache.branch_for_pull_request(number).unwrap_or_default();
+            (number, title, branch.to_string())
+        };
 
-        // A merge commit proves the pull request was merged, which the cache asks.
-        cache.remember_pull_request_branch(number, &branch);
         found.push(MergedPullRequest {
             number,
-            title: title.to_string(),
+            title,
             branch,
             sha: sha.to_string(),
             when: when.parse().unwrap_or_default(),
@@ -397,6 +412,50 @@ fn merged_pull_requests(
         });
     }
     found
+}
+
+/// Asks GitHub for the branch of each pull request whose merge subject did not
+/// name it. Only sync branches need the branch, so without them nothing is asked.
+fn find_missing_branches(
+    merged: &mut [MergedPullRequest],
+    sync_branches: &[String],
+    github: &GitHub,
+    cache: &mut Cache,
+) {
+    if sync_branches.is_empty() {
+        return;
+    }
+
+    let mut unknown: Vec<u32> = merged
+        .iter()
+        .filter(|pull_request| pull_request.branch.is_empty())
+        .map(|pull_request| pull_request.number)
+        .collect();
+    unknown.sort_unstable();
+    unknown.dedup();
+    if unknown.is_empty() {
+        return;
+    }
+
+    let found: Vec<PullRequest> = github
+        .pull_requests(&unknown)
+        .into_iter()
+        .filter(PullRequest::merged)
+        .collect();
+    for pull_request in &found {
+        cache.remember_pull_request_branch(pull_request.number, pull_request.branch());
+    }
+    for pull_request in merged.iter_mut() {
+        if !pull_request.branch.is_empty() {
+            continue;
+        }
+        let answer = found
+            .iter()
+            .find(|answer| answer.number == pull_request.number);
+        if let Some(answer) = answer {
+            pull_request.branch = answer.branch().to_string();
+        }
+    }
 }
 
 /// "Merge pull request #412 from acme/feature/x" gives 412 and "feature/x".
@@ -442,11 +501,15 @@ fn group_by_pull_request(
 
     // Oldest first, and a commit keeps the first pull request it is found in: one
     // merged into another one's branch shows on its own. A sync pull request
-    // claims nothing, so the changes it carries keep their own rows.
+    // claims nothing, so the changes it carries keep their own rows. With an
+    // unknown branch it could be a sync, so it claims nothing either.
     merged.sort_by_key(|pull_request| pull_request.when);
     let mut owners: HashMap<String, &MergedPullRequest> = HashMap::new();
     for pull_request in &merged {
         if sync_branches.contains(&pull_request.branch) {
+            continue;
+        }
+        if !sync_branches.is_empty() && pull_request.branch.is_empty() {
             continue;
         }
         for commit in &pull_request.commits {
