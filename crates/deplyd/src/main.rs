@@ -2594,7 +2594,7 @@ fn stop_for_spent_allowance(wait: std::time::Duration) -> ! {
         "GitHub's hourly allowance is spent, so nothing was read.",
         &[
             format!("It refills in {}.", render::spell_duration(wait)),
-            "deplyd quota shows what is left, and costs nothing to ask.".into(),
+            "deplyd quota shows what is left.".into(),
         ],
     )
 }

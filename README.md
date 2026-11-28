@@ -353,12 +353,12 @@ it to share the fixes.
 | `verify`                        | no proof that the server runs the deployed commit                           |
 
 `syncBranches` lists branches whose squash-merged pull requests are syncs, not changes.
-It costs one GitHub request per pull request, once.
 
 `groupMergedCommits: true` shows one row per pull request merged with a merge commit.
-It costs one git call per merge, once.
+The merge subject names the pull request. If it does not, GitHub is asked which pull
+request the merge merged.
 
-`verify` names a version endpoint per target. `url` gets a GET on every look. `field`
+`verify` names a version endpoint per target, which gets a GET. `field`
 is a dotted path to the commit in a JSON answer; without it the whole answer is read.
 The commit may sit inside other text, like `0.2.829+b23de9a393`, and may be short.
 Without `environment` or `target` an entry applies to all of them. The first match wins.
@@ -374,6 +374,51 @@ Without `environment` or `target` an entry applies to all of them. The first mat
 
 A job's name becomes its label, so `deploy-api` reports as `API`. Environments are
 optional: a repo with one `deploy.yml` and none at all works.
+
+## What it costs
+
+GitHub usually allows a token 5,000 API requests per hour. `deplyd quota` shows what is left.
+Some answers never change, so deplyd keeps them on disk, up to 2,000 per repository.
+Those are paid once.
+
+Per command, in GitHub requests. W is the number of deploy workflows the environment
+reads. R is the number of runs read: at most 15 per workflow, until every target is
+found and three more runs show nothing new.
+
+| Command                         | Every time                                        | Once         |
+|---------------------------------|---------------------------------------------------|--------------|
+| `status`                        | W run lists, R jobs lists, a `git fetch`          | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
+| `status pr`                     | the same, + 1 for the pull request                | the same     |
+| `status commit`                 | the same as `status`                              | the same     |
+| `status run`                    | W run lists, jobs lists from that run back, a `git fetch` | the same |
+| `watch`, `watch commit`         | per look: the same as `status`                    | the same     |
+| `watch pr`                      | per look: the same, + 1 for the pull request      | the same     |
+| `list runs`                     | W run lists                                       |              |
+| `quota`                         | 2                                                 |              |
+| `update`                        | 1                                                 |              |
+| anything else                   | none                                              |              |
+
+Jobs lists come in batches of 8, so R is rounded up to a multiple of 8. `status` and
+`watch` also ask about a cancelled run newer than a target, once per run.
+
+Per option and setting:
+
+| Option or setting               | Every time                                        | Once         |
+|---------------------------------|---------------------------------------------------|--------------|
+| `-E`                            | decides W                                         |              |
+| one workflow, several environments | per environment: 1 deployments list + up to 20 statuses, to sort the runs | |
+| `deployments`                   | per environment: 1 deployments list + 1 status per deployment, up to 20. A watcher skips finished ones | |
+| `syncBranches`                  |                                                   | 1 per merged pull request listed |
+| `groupMergedCommits`            |                                                   | 1 per merge whose subject names no pull request. With `syncBranches`, also 1 per pull request whose branch is unknown |
+| `verify`                        | 1 GET per address, to your server, not GitHub     |              |
+| `--every`                       | how often a watch looks, default 60s              |              |
+| `-J, --json` on `status`        | fewer: the pending lists are left out             |              |
+| `-A`, `--anyone`, `-D`          | none, but more commits listed costs more for `syncBranches` and `groupMergedCommits` | |
+| `-T`, `-S`                      | none                                              |              |
+
+More targets can cost more: the runs are read until every target is found. A repo
+with no deploy workflows finds its environments in 1 deployments list + 1 status per
+environment, on every command.
 
 ## Read-only
 
@@ -391,7 +436,7 @@ deplyd read-only self-check
   git verbs           PASS  13 allowed, none of them write: rev-parse, rev-list, log, show, merge-base, shortlog, cat-file, diff, status, cherry, ls-files, config, fetch
   write refusals      PASS  8 of 8 refused
   reads still work    PASS  5 of 5 allowed
-  github routes       PASS  7 routes, all GET, all inside the repo
+  github routes       PASS  8 routes, all GET, all inside the repo
   version address     PASS  GET only, http or https, no GitHub token
 ```
 
