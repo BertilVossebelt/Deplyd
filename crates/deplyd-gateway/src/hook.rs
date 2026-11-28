@@ -7,14 +7,14 @@
 //!   payload can become a command;
 //! - the payload goes on stdin, never in the arguments or the environment, both
 //!   of which are visible to every other process on the machine;
-//! - a hook that hangs is killed, because a watcher that stops watching while it
+//! - a hook that hangs is killed with what it started, because a watcher that stops watching while it
 //!   waits is worse than a hook that does not finish;
 //! - a hook that fails is reported, not fatal. It is a notification, not a step.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How long a hook gets before it is killed.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -91,21 +91,25 @@ pub fn run(path: &Path, payload: &str, timeout: Duration) -> Result<Outcome, Hoo
     }
 
     let (program, args) = program_for(path);
-    let mut child = std::process::Command::new(&program)
+    let mut command = std::process::Command::new(&program);
+    command
         .args(&args)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = crate::process::in_own_group(&mut command)
         .spawn()
         .map_err(|error| HookError::CouldNotStart {
             path: path.to_path_buf(),
             reason: error.to_string(),
         })?;
 
-    // Dropped after writing, so the hook sees end-of-input. One event is far
-    // smaller than a pipe buffer, so this cannot block.
+    // On its own thread and never joined: a hook that never reads blocks a large write.
     if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(payload.as_bytes());
+        let payload = payload.to_owned();
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(payload.as_bytes());
+        });
     }
 
     // Drained on its own thread: a pipe nobody reads fills and blocks the
@@ -126,36 +130,25 @@ pub fn run(path: &Path, payload: &str, timeout: Duration) -> Result<Outcome, Hoo
             .to_string()
     };
 
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                return Ok(Outcome {
-                    code: status.code(),
-                    stderr: collect(draining),
-                });
-            }
-            Ok(None) if started.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                // Not joined: the kill reaches the hook, not what the hook
-                // started - `sh` running `sleep 30` leaves `sleep` behind - and
-                // that survivor holds the stderr pipe open, so joining would
-                // wait out the very hang the timeout cut short.
-                drop(draining);
-                return Err(HookError::TimedOut {
-                    path: path.to_path_buf(),
-                    after: timeout,
-                });
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-            Err(error) => {
-                let _ = collect(draining);
-                return Err(HookError::CouldNotStart {
-                    path: path.to_path_buf(),
-                    reason: error.to_string(),
-                });
-            }
+    match crate::process::wait_or_stop(&mut child, timeout, true) {
+        Ok(Some(status)) => Ok(Outcome {
+            code: status.code(),
+            stderr: collect(draining),
+        }),
+        Ok(None) => {
+            // Not joined: a process that left the hook's group may still hold the pipe.
+            drop(draining);
+            Err(HookError::TimedOut {
+                path: path.to_path_buf(),
+                after: timeout,
+            })
+        }
+        Err(error) => {
+            let _ = collect(draining);
+            Err(HookError::CouldNotStart {
+                path: path.to_path_buf(),
+                reason: error.to_string(),
+            })
         }
     }
 }

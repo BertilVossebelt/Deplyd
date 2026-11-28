@@ -1,13 +1,14 @@
-# The read-only guard, enforced at build time.
+# Part of the read-only guard, checked by clippy.
 #
-# Nothing outside src/gateway/ may construct a process or reach the filesystem in a
-# way that could write. The gateway modules opt back in with a narrow, reviewed
-# #[allow], and tests/guard_source.rs checks that those allows exist nowhere else.
+# Clippy refuses the type and the functions below everywhere. The deplyd-gateway
+# crate opts back in with a narrow, reviewed #[allow], and its
+# tests/guard_source.rs checks that no other crate's src/ carries one. Other ways
+# to write a file, such as fs::write, are not refused here.
 disallowed-types = [
-    { path = "std::process::Command", reason = "spawn only through gateway::git" },
+    { path = "std::process::Command", reason = "spawn only inside deplyd-gateway" },
 ]
 disallowed-methods = [
-    { path = "std::fs::remove_file", reason = "only gateway::tidy removes a file, and only a watcher record" },
+    { path = "std::fs::remove_file", reason = "only deplyd-gateway removes a file: a finished watcher's record, or its own leftover temporary file" },
     { path = "std::fs::remove_dir_all", reason = "deplyd never removes a directory" },
-    { path = "std::fs::rename", reason = "deplyd never moves files" },
+    { path = "std::fs::rename", reason = "only deplyd-gateway's files module moves a file, and only over its own old version" },
 ]

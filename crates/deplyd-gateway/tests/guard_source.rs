@@ -16,8 +16,8 @@ const GATEWAY_ONLY: &[(&str, &str)] = &[
     ("Command::new", "spawning a process"),
     ("clippy::disallowed_types", "opting out of the spawn lint"),
     ("clippy::disallowed_methods", "opting out of the write lint"),
-    // Only tidy.rs, and only a finished watcher's record or log. The gateway
-    // is the boundary; the narrowness is in that module and its tests.
+    // Only tidy.rs and files.rs. The gateway is the boundary; the narrowness
+    // is in those modules and their tests.
     ("fs::remove_file", "removing a file"),
 ];
 
@@ -127,7 +127,7 @@ fn nothing_outside_the_gateway_can_start_a_process() {
             for (needle, why) in GATEWAY_ONLY {
                 if code.contains(needle) {
                     violations.push(format!(
-                        "{}:{}: {why} belongs in src/gateway/ - {}",
+                        "{}:{}: {why} belongs in deplyd-gateway - {}",
                         file.display(),
                         number + 1,
                         line.trim()

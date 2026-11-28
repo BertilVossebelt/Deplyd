@@ -4,9 +4,16 @@
 //! variants are every request deplyd makes.
 
 use std::fmt;
+use std::io::Read;
 use std::time::Duration;
 
 use super::Denied;
+
+/// The largest answer read from GitHub. Job logs are the big ones.
+const MOST_FROM_GITHUB: u64 = 64 * 1024 * 1024;
+
+/// How long to wait before the one retry of a request that failed in passing.
+const RETRY_AFTER: Duration = Duration::from_secs(1);
 
 /// Every GitHub request deplyd makes. All of them GET.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,18 +40,29 @@ pub enum Route {
 impl Route {
     /// Owned here, so no caller ever holds a URL it could alter.
     pub fn path(&self, owner: &str, repo: &str) -> String {
-        let base = format!("repos/{owner}/{repo}");
+        let base = format!(
+            "repos/{}/{}",
+            encode_component(owner),
+            encode_component(repo)
+        );
+        self.path_under(&base)
+    }
+
+    fn path_under(&self, base: &str) -> String {
         match self {
             Route::WorkflowRuns {
                 workflow_file,
                 limit,
-            } => format!("{base}/actions/workflows/{workflow_file}/runs?per_page={limit}"),
+            } => format!(
+                "{base}/actions/workflows/{}/runs?per_page={limit}",
+                encode_component(workflow_file)
+            ),
             Route::RunJobs { run_id } => format!("{base}/actions/runs/{run_id}/jobs?per_page=100"),
             Route::JobLog { job_id } => format!("{base}/actions/jobs/{job_id}/logs"),
             Route::Deployments { environment, limit } => match environment {
                 Some(name) => format!(
                     "{base}/deployments?environment={}&per_page={limit}",
-                    encode_query_value(name)
+                    encode_component(name)
                 ),
                 None => format!("{base}/deployments?per_page={limit}"),
             },
@@ -73,7 +91,7 @@ impl Route {
 
 impl fmt::Display for Route {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "GET {}", self.path("{owner}", "{repo}"))
+        write!(f, "GET {}", self.path_under("repos/{owner}/{repo}"))
     }
 }
 
@@ -114,7 +132,8 @@ impl std::error::Error for HttpError {}
 pub trait Transport: Send + Sync {
     fn get(&self, route: &Route, owner: &str, repo: &str) -> Result<String, HttpError>;
 
-    /// The least of the hourly allowance any answer has reported left.
+    /// The least of the hourly allowance any answer in the current window has
+    /// reported left.
     ///
     /// A floor, not a figure: the headers disagree by route - both say `core`
     /// while counting separate windows - and `/rate_limit` answers about a
@@ -229,25 +248,22 @@ impl ReadOnlyHttp {
             route.path(owner, repo)
         );
 
-        let response = self
-            .client
-            // The only verb this module names; no code path here takes one.
-            .get(&url)
-            .bearer_auth(&self.token)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .send()
-            .map_err(|e| HttpError::Transport(e.to_string()))?;
+        let mut response = self.send(&url);
+        // One retry for what a moment can fix: a dropped connection or a gateway error.
+        let passing = match &response {
+            Err(_) => true,
+            Ok(answer) => matches!(answer.status().as_u16(), 502..=504),
+        };
+        if passing {
+            std::thread::sleep(RETRY_AFTER);
+            response = self.send(&url);
+        }
+        let response = response?;
 
         if let Some(stated) = stated_allowance(response.headers())
             && let Ok(mut held) = self.stated.lock()
         {
-            // The worse news wins: over-reporting what is left is the
-            // direction that gets someone refused mid-deploy.
-            *held = Some(match *held {
-                Some(before) if before.remaining <= stated.remaining => before,
-                _ => stated,
-            });
+            *held = Some(newer_or_worse(*held, stated));
         }
 
         let status = response.status();
@@ -268,15 +284,55 @@ impl ReadOnlyHttp {
             });
         }
 
-        response
-            .text()
+        read_body(response, MOST_FROM_GITHUB).map_err(HttpError::Transport)
+    }
+
+    fn send(&self, url: &str) -> Result<reqwest::blocking::Response, HttpError> {
+        self.client
+            // The only verb this module names; no code path here takes one.
+            .get(url)
+            .bearer_auth(&self.token)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
             .map_err(|e| HttpError::Transport(e.to_string()))
     }
 }
 
-/// Percent-encodes a query value. Vercel names its environments like
-/// "Production – opg-shop", and the space and the dash would break the URL.
-fn encode_query_value(value: &str) -> String {
+/// The body of an answer, up to `limit` bytes. A larger one is an error rather
+/// than an answer cut short.
+pub(crate) fn read_body(
+    response: reqwest::blocking::Response,
+    limit: u64,
+) -> Result<String, String> {
+    let mut body = Vec::new();
+    response
+        .take(limit + 1)
+        .read_to_end(&mut body)
+        .map_err(|error| error.to_string())?;
+    if body.len() as u64 > limit {
+        let message = format!("the answer was larger than {} KB", limit / 1024);
+        return Err(message);
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Which allowance to keep. Within one window the worse news wins:
+/// over-reporting what is left is the direction that gets someone refused
+/// mid-deploy. A later reset is a new window, so its figure replaces the old one.
+fn newer_or_worse(before: Option<Allowance>, stated: Allowance) -> Allowance {
+    match before {
+        Some(before) if before.reset >= stated.reset && before.remaining <= stated.remaining => {
+            before
+        }
+        _ => stated,
+    }
+}
+
+/// Percent-encodes one path segment or query value. Vercel names its
+/// environments like "Production – opg-shop", and the space and the dash would
+/// break the URL; a `/`, `?` or `#` in a name would change what is asked for.
+fn encode_component(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
@@ -345,6 +401,114 @@ mod tests {
             route.path("owner", "repo"),
             "repos/owner/repo/deployments?environment=Production%20%E2%80%93%20opg-shop&per_page=20"
         );
+    }
+
+    #[test]
+    fn owner_repo_and_workflow_are_encoded_into_the_path() {
+        let route = Route::WorkflowRuns {
+            workflow_file: "%2e%2e/a?b#c.yml".into(),
+            limit: 5,
+        };
+        assert_eq!(
+            route.path("own#er", "re?po%"),
+            "repos/own%23er/re%3Fpo%25/actions/workflows/%252e%252e%2Fa%3Fb%23c.yml/runs?per_page=5"
+        );
+    }
+
+    #[test]
+    fn a_route_is_shown_with_its_placeholders() {
+        assert_eq!(
+            Route::LatestRelease.to_string(),
+            "GET repos/{owner}/{repo}/releases/latest"
+        );
+    }
+
+    fn allowance(remaining: u32, reset: i64) -> Allowance {
+        Allowance {
+            limit: 5000,
+            remaining,
+            reset,
+        }
+    }
+
+    #[test]
+    fn within_one_window_the_lower_allowance_is_kept() {
+        let kept = newer_or_worse(Some(allowance(100, 1000)), allowance(4000, 1000));
+        assert_eq!(kept, allowance(100, 1000));
+        let kept = newer_or_worse(Some(allowance(4000, 1000)), allowance(100, 1000));
+        assert_eq!(kept, allowance(100, 1000));
+    }
+
+    #[test]
+    fn a_new_window_replaces_the_old_allowance() {
+        let kept = newer_or_worse(Some(allowance(3, 1000)), allowance(4999, 4600));
+        assert_eq!(kept, allowance(4999, 4600));
+    }
+
+    /// Answers each request on a loopback port with `answer`, for as many requests
+    /// as are made. Returns the base URL.
+    fn answering(answer: &'static str) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("an address");
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                answer_one(stream, answer);
+            }
+        });
+        format!("http://{address}")
+    }
+
+    fn answer_one(mut stream: std::net::TcpStream, answer: &str) {
+        use std::io::{BufRead, BufReader, Write};
+        let mut reader = BufReader::new(stream.try_clone().expect("a stream"));
+        let mut line = String::new();
+        while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+            line.clear();
+        }
+        let _ = stream.write_all(answer.as_bytes());
+    }
+
+    fn get_from(answer: &'static str) -> Result<String, HttpError> {
+        let http = ReadOnlyHttp::new("token".into(), answering(answer)).expect("a client");
+        http.get(&Route::LatestRelease, "owner", "repo")
+    }
+
+    #[test]
+    fn a_failure_is_reported_with_its_status() {
+        let answer = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        let error = get_from(answer).expect_err("a failure");
+        assert!(
+            matches!(error, HttpError::Status { code: 404, .. }),
+            "got: {error}"
+        );
+    }
+
+    #[test]
+    fn a_forbidden_without_a_pause_is_reported_with_its_status() {
+        let answer = "HTTP/1.1 403 Forbidden\r\nx-ratelimit-remaining: 4000\r\n\
+                      Content-Length: 0\r\nConnection: close\r\n\r\n";
+        let error = get_from(answer).expect_err("a failure");
+        assert!(
+            matches!(error, HttpError::Status { code: 403, .. }),
+            "got: {error}"
+        );
+    }
+
+    #[test]
+    fn a_rate_limit_is_reported_with_the_wait() {
+        let answer = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 7\r\n\
+                      Content-Length: 0\r\nConnection: close\r\n\r\n";
+        let error = get_from(answer).expect_err("a failure");
+        assert!(
+            matches!(error, HttpError::RateLimited { wait, .. } if wait == Duration::from_secs(7)),
+            "got: {error}"
+        );
+    }
+
+    #[test]
+    fn a_success_is_the_body() {
+        let answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+        assert_eq!(get_from(answer).expect("an answer"), "{}");
     }
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {

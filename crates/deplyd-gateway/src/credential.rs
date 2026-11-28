@@ -159,8 +159,11 @@ pub fn web_base(url: &str) -> Option<String> {
         before.rsplit('@').next()?.to_string()
     } else {
         let after_scheme = without_git.rsplit("://").next()?;
-        let host = after_scheme.split('/').next()?;
-        host.rsplit('@').next()?.to_string()
+        let host = after_scheme.split('/').next()?.rsplit('@').next()?;
+        // An ssh port is not where the web pages are.
+        let ssh = without_git.to_ascii_lowercase().starts_with("ssh://");
+        let host = if ssh { host.split(':').next()? } else { host };
+        host.to_string()
     };
 
     (!host.is_empty()).then(|| format!("https://{host}/{owner}/{repo}"))

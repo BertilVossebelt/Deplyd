@@ -3,8 +3,11 @@
 //! The dangerous verbs do not exist, so only arguments need refusing: `config`
 //! writes when given two operands, `fetch` deletes when given `--prune`.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::io::Read;
 use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
 
 use super::Denied;
 
@@ -17,9 +20,7 @@ pub enum Verb {
     Show,
     MergeBase,
     Shortlog,
-    CatFile,
     Diff,
-    Status,
     Cherry,
     LsFiles,
     /// Reading only; the assigning forms are refused below.
@@ -38,9 +39,7 @@ impl Verb {
         Verb::Show,
         Verb::MergeBase,
         Verb::Shortlog,
-        Verb::CatFile,
         Verb::Diff,
-        Verb::Status,
         Verb::Cherry,
         Verb::LsFiles,
         Verb::Config,
@@ -57,13 +56,11 @@ impl Verb {
             Verb::Show => 3,
             Verb::MergeBase => 4,
             Verb::Shortlog => 5,
-            Verb::CatFile => 6,
-            Verb::Diff => 7,
-            Verb::Status => 8,
-            Verb::Cherry => 9,
-            Verb::LsFiles => 10,
-            Verb::Config => 11,
-            Verb::Fetch => 12,
+            Verb::Diff => 6,
+            Verb::Cherry => 7,
+            Verb::LsFiles => 8,
+            Verb::Config => 9,
+            Verb::Fetch => 10,
         }
     }
 
@@ -75,19 +72,26 @@ impl Verb {
             Verb::Show => "show",
             Verb::MergeBase => "merge-base",
             Verb::Shortlog => "shortlog",
-            Verb::CatFile => "cat-file",
             Verb::Diff => "diff",
-            Verb::Status => "status",
             Verb::Cherry => "cherry",
             Verb::LsFiles => "ls-files",
             Verb::Config => "config",
             Verb::Fetch => "fetch",
         }
     }
+
+    /// How long one command may take before it is stopped. A fetch waits on the
+    /// network, so it gets longer.
+    pub fn time_allowed(self) -> Duration {
+        match self {
+            Verb::Fetch => Duration::from_secs(120),
+            _ => Duration::from_secs(60),
+        }
+    }
 }
 
 /// Asserted against [`Verb::ALL`] below, so the array and `position` cannot drift.
-const VERB_COUNT: usize = 13;
+const VERB_COUNT: usize = 11;
 
 const _: () = {
     assert!(
@@ -120,6 +124,31 @@ const FORBIDDEN_ANYWHERE: &[&str] = &[
     "--ext-diff",
 ];
 
+/// Variables a parent shell can set that point git at another repository, give it
+/// configuration, or name a program for it to run. Taken out of git's environment.
+const INHERITED_GIT_VARIABLES: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_NAMESPACE",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_NOSYSTEM",
+    "GIT_EXTERNAL_DIFF",
+    "GIT_PAGER",
+    "GIT_EDITOR",
+    "GIT_EXEC_PATH",
+];
+
+/// The same, for variables that come numbered or in families.
+const INHERITED_GIT_PREFIXES: &[&str] = &["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_TRACE"];
+
 /// Argument forms that would write, checked per verb.
 fn write_would_occur(verb: Verb, args: &[&str]) -> Option<String> {
     let positional: Vec<&str> = args
@@ -134,6 +163,13 @@ fn write_would_occur(verb: Verb, args: &[&str]) -> Option<String> {
             if positional.len() > 1 {
                 return Some("git config with a value would write it".into());
             }
+            const CONFIG_WRITE_SUBCOMMANDS: &[&str] =
+                &["edit", "set", "unset", "rename-section", "remove-section"];
+            if let Some(first) = positional.first()
+                && CONFIG_WRITE_SUBCOMMANDS.contains(first)
+            {
+                return Some(format!("git config {first} writes"));
+            }
             const CONFIG_WRITES: &[&str] = &[
                 "--add",
                 "--unset",
@@ -146,7 +182,10 @@ fn write_would_occur(verb: Verb, args: &[&str]) -> Option<String> {
                 "--set",
             ];
             for arg in args {
-                if CONFIG_WRITES.contains(arg) {
+                // Short options bundle, so `-ze` is `-z -e`.
+                let bundles_edit =
+                    arg.starts_with('-') && !arg.starts_with("--") && arg.contains('e');
+                if bundles_edit || names_one_of(arg, CONFIG_WRITES) {
                     return Some(format!("git config {arg} writes"));
                 }
             }
@@ -154,8 +193,15 @@ fn write_would_occur(verb: Verb, args: &[&str]) -> Option<String> {
         }
         Verb::Fetch => {
             // Allowed by exact spelling: a refspec overwrites local branches and
-            // --prune deletes them.
-            const FETCH_ALLOWED: &[&str] = &["origin", "--quiet", "-q", "--no-tags"];
+            // --prune deletes them. The last two keep gc and FETCH_HEAD out of .git.
+            const FETCH_ALLOWED: &[&str] = &[
+                "origin",
+                "--quiet",
+                "-q",
+                "--no-tags",
+                "--no-auto-maintenance",
+                "--no-write-fetch-head",
+            ];
             for arg in args {
                 if !FETCH_ALLOWED.contains(arg) {
                     return Some(format!(
@@ -173,12 +219,21 @@ fn write_would_occur(verb: Verb, args: &[&str]) -> Option<String> {
         | Verb::Show
         | Verb::MergeBase
         | Verb::Shortlog
-        | Verb::CatFile
         | Verb::Diff
-        | Verb::Status
         | Verb::Cherry
         | Verb::LsFiles => None,
     }
+}
+
+/// Whether `arg` names one of `options`. Git takes any unambiguous start of a long
+/// option for the whole of it, so `--unset-a` is `--unset-all`.
+fn names_one_of(arg: &str, options: &[&str]) -> bool {
+    let name = arg.split('=').next().unwrap_or(arg);
+    // The bare `--` ends the options and names none of them.
+    let long = name.starts_with("--") && name.len() > 2;
+    options
+        .iter()
+        .any(|option| *option == name || (long && option.starts_with(name)))
 }
 
 /// A git invocation proven read-only. The only way to run git, and fallible.
@@ -202,7 +257,7 @@ impl ReadOnlyGit {
 
         for arg in args {
             let name = arg.split('=').next().unwrap_or(arg);
-            if FORBIDDEN_ANYWHERE.contains(&name) {
+            if names_one_of(arg, FORBIDDEN_ANYWHERE) {
                 return Err(Denied::new(
                     format!("git {} {}", verb.as_str(), args.join(" ")),
                     format!("'{name}' can make git run something this gateway cannot see"),
@@ -246,13 +301,111 @@ impl ReadOnlyGit {
     /// pinned: the pager and external-diff hooks both name a program to run.
     #[allow(clippy::disallowed_types)] // the gateway is where spawning is allowed
     pub fn run(&self, cwd: &Path) -> std::io::Result<std::process::Output> {
-        std::process::Command::new("git")
+        let mut command = std::process::Command::new("git");
+        let parent = std::env::vars_os().map(|(name, _)| name);
+        for name in variables_to_clear(parent) {
+            command.env_remove(name);
+        }
+        command
             .args(self.argv())
             .current_dir(cwd)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_PAGER", "cat")
             .env("GIT_EXTERNAL_DIFF", "")
             .env("GIT_ASKPASS", "")
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn()?;
+
+        // Drained on their own threads: a full pipe would block git before it exits.
+        let stdout = drain(child.stdout.take());
+        let stderr = drain(child.stderr.take());
+
+        let allowed = self.verb.time_allowed();
+        let Some(status) = crate::process::wait_or_stop(&mut child, allowed, false)? else {
+            let message = format!(
+                "git {} did not finish within {}s and was stopped",
+                self.verb.as_str(),
+                allowed.as_secs()
+            );
+            return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, message));
+        };
+
+        Ok(std::process::Output {
+            status,
+            stdout: stdout.join().unwrap_or_default(),
+            stderr: stderr.join().unwrap_or_default(),
+        })
+    }
+}
+
+/// The variables to take out of git's environment: the fixed list, and those of
+/// the parent's that belong to a numbered or family name.
+fn variables_to_clear(parent: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    let mut names: Vec<OsString> = INHERITED_GIT_VARIABLES.iter().map(OsString::from).collect();
+    for name in parent {
+        let text = name.to_string_lossy();
+        if INHERITED_GIT_PREFIXES
+            .iter()
+            .any(|prefix| text.starts_with(prefix))
+        {
+            names.push(name);
+        }
+    }
+    names
+}
+
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut read = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut read);
+        }
+        read
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_parents_git_variables_are_cleared_and_the_rest_kept() {
+        let parent = [
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_VALUE_0",
+            "GIT_TRACE_PACKET",
+            "GIT_CEILING_DIRECTORIES",
+            "HOME",
+            "SSH_AUTH_SOCK",
+            "GIT_SSH_COMMAND",
+        ]
+        .map(OsString::from);
+
+        let cleared = variables_to_clear(parent.into_iter());
+        for name in [
+            "GIT_DIR",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_CONFIG_KEY_0",
+            "GIT_CONFIG_VALUE_0",
+            "GIT_TRACE_PACKET",
+        ] {
+            assert!(
+                cleared.contains(&OsString::from(name)),
+                "{name} reaches git"
+            );
+        }
+        for name in [
+            "GIT_CEILING_DIRECTORIES",
+            "HOME",
+            "SSH_AUTH_SOCK",
+            "GIT_SSH_COMMAND",
+        ] {
+            assert!(
+                !cleared.contains(&OsString::from(name)),
+                "{name} was cleared"
+            );
+        }
     }
 }

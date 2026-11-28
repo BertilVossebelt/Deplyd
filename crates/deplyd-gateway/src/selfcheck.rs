@@ -13,9 +13,7 @@ pub const EXPECTED_VERBS: &[&str] = &[
     "show",
     "merge-base",
     "shortlog",
-    "cat-file",
     "diff",
-    "status",
     "cherry",
     "ls-files",
     "config",
@@ -71,9 +69,15 @@ const MUST_REFUSE: &[(Verb, &[&str], &str)] = &[
         "git fetch with a refspec that overwrites branches",
     ),
     (
-        Verb::Log,
-        &["-c", "core.pager=sh -c id"],
-        "git -c config injection, which reaches a shell",
+        Verb::Config,
+        &["--unset-a", "user.name"],
+        "git config --unset-a, which git reads as --unset-all",
+    ),
+    (Verb::Config, &["edit"], "git config edit"),
+    (
+        Verb::Diff,
+        &["--outp=/tmp/anywhere"],
+        "git --outp, which git reads as --output",
     ),
     (
         Verb::Diff,
@@ -105,7 +109,16 @@ const MUST_ALLOW: &[(Verb, &[&str], &str)] = &[
         &["--is-ancestor", "a", "b"],
         "testing ancestry",
     ),
-    (Verb::Fetch, &["origin", "--quiet"], "the one allowed fetch"),
+    (
+        Verb::Fetch,
+        &[
+            "origin",
+            "--quiet",
+            "--no-auto-maintenance",
+            "--no-write-fetch-head",
+        ],
+        "the one allowed fetch",
+    ),
     (Verb::Config, &["user.name"], "reading a config value"),
 ];
 

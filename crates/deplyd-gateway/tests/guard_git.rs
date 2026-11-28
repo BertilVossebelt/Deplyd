@@ -56,8 +56,66 @@ fn config_write_flags_are_refused() {
 }
 
 #[test]
+fn abbreviated_config_write_flags_are_refused() {
+    // Git takes any unambiguous start of a long option for the whole of it.
+    for flag in [
+        "--unset-a",
+        "--rem",
+        "--ren",
+        "--rep",
+        "--ed",
+        "--ad",
+        "-ze",
+    ] {
+        let reason = refusal(Verb::Config, &[flag, "some.key"]);
+        assert!(reason.contains("writes"), "{flag} gave: {reason}");
+    }
+}
+
+#[test]
+fn config_write_subcommands_are_refused() {
+    for subcommand in ["edit", "set", "unset", "rename-section", "remove-section"] {
+        let reason = refusal(Verb::Config, &[subcommand]);
+        assert!(reason.contains("writes"), "{subcommand} gave: {reason}");
+    }
+}
+
+#[test]
+fn abbreviated_options_that_run_or_write_are_refused() {
+    for arg in [
+        "--outp=/tmp/anywhere",
+        "--ext",
+        "--exec-p=/tmp/fake-git",
+        "--git-d=x",
+    ] {
+        let reason = refusal(Verb::Diff, &[arg, "HEAD"]);
+        assert!(reason.contains("cannot see"), "{arg} gave: {reason}");
+    }
+}
+
+#[test]
+fn config_reading_options_still_pass() {
+    allowed(Verb::Config, &["--get", "user.name"]);
+    allowed(Verb::Config, &["--list"]);
+    allowed(
+        Verb::Config,
+        &["--show-origin", "--get-all", "remote.origin.url"],
+    );
+}
+
+#[test]
 fn fetch_takes_only_its_known_shape() {
     allowed(Verb::Fetch, &["origin", "--quiet"]);
+    // Keeps gc, repack and FETCH_HEAD out of .git.
+    allowed(
+        Verb::Fetch,
+        &[
+            "origin",
+            "--quiet",
+            "--no-auto-maintenance",
+            "--no-write-fetch-head",
+        ],
+    );
 }
 
 #[test]
@@ -84,7 +142,7 @@ fn fetch_of_another_remote_is_refused() {
 fn dash_c_config_injection_is_refused_on_every_verb() {
     // -c core.sshCommand / core.pager / alias.x=!sh all reach a shell, which would
     // put arbitrary execution behind a verb that looks like a read.
-    for verb in [Verb::Log, Verb::Status, Verb::Fetch, Verb::RevParse] {
+    for verb in [Verb::Log, Verb::Diff, Verb::Fetch, Verb::RevParse] {
         let reason = refusal(verb, &["-c", "core.pager=sh -c 'echo pwned'"]);
         assert!(
             reason.contains("cannot see"),

@@ -6,6 +6,12 @@
 
 use std::time::Duration;
 
+/// A version answer is a commit, perhaps inside a little JSON.
+const MOST_FROM_A_SERVER: u64 = 1024 * 1024;
+
+/// Redirects followed before giving up.
+const MOST_REDIRECTS: usize = 3;
+
 /// Somewhere a version endpoint can be asked. A trait so the suite can answer
 /// from files.
 pub trait Probe: Send + Sync {
@@ -23,7 +29,7 @@ impl ReadOnlyProbe {
             .user_agent(concat!("deplyd/", env!("CARGO_PKG_VERSION")))
             // Short: a watcher asks on every look.
             .timeout(Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::limited(3))
+            .redirect(reqwest::redirect::Policy::custom(follow_web_addresses))
             .build()
             .map_err(|error| error.to_string())?;
         Ok(Self { client })
@@ -44,8 +50,19 @@ impl Probe for ReadOnlyProbe {
         if !status.is_success() {
             return Err(format!("the server answered {}", status.as_u16()));
         }
-        response.text().map_err(|error| error.to_string())
+        crate::http::read_body(response, MOST_FROM_A_SERVER)
     }
+}
+
+/// Follows a redirect only to another web address, and only a few times.
+fn follow_web_addresses(attempt: reqwest::redirect::Attempt) -> reqwest::redirect::Action {
+    if attempt.previous().len() > MOST_REDIRECTS {
+        return attempt.error(format!("more than {MOST_REDIRECTS} redirects"));
+    }
+    if let Err(why) = refuse_other_schemes(attempt.url().as_str()) {
+        return attempt.error(why);
+    }
+    attempt.follow()
 }
 
 /// Refuses anything that is not a web address, such as `file://`.
