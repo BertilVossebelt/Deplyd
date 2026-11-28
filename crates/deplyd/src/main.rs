@@ -406,7 +406,7 @@ fn main() -> ExitCode {
 
     match asked {
         Some(change) => {
-            let report = match &change {
+            let mut report = match &change {
                 Asked::Commit(reference) => {
                     let report = verdict::commit_report(&context, &repo, &targets, reference);
                     if report.status == verdict::Status::NotFound {
@@ -425,6 +425,15 @@ fn main() -> ExitCode {
                     verdict::pull_request_report(&context, &repo, &github, &targets, *number)
                 }
             };
+            mark_rolled_back_targets(
+                &context,
+                &repo,
+                &github,
+                &mut cache,
+                &output,
+                (&runs, &targets),
+                &mut report,
+            );
 
             if options.json {
                 let document = verdict::PullRequestJson {
@@ -793,6 +802,47 @@ fn read_run_id(id: Option<&String>) -> u64 {
 
 /// What one deploy run brought to each target it deployed: the changes since
 /// that target's deploy before it.
+/// Notes, for each target without the change, if the deploy before it had it.
+fn mark_rolled_back_targets(
+    context: &Context,
+    repo: &Repo,
+    github: &GitHub,
+    cache: &mut deplyd_core::cache::Cache,
+    output: &Output,
+    (runs, targets): (&[deplyd_core::github::Run], &TargetSet),
+    report: &mut verdict::PullRequestReport,
+) {
+    let note = |line: &str| output.note(line);
+    for entry in &mut report.targets {
+        if entry.status != verdict::TargetStatus::NotDeplyd {
+            continue;
+        }
+        let Some(target) = targets.get(&entry.label) else {
+            continue;
+        };
+        let Some(position) = runs.iter().position(|run| run.id == target.run_id) else {
+            continue;
+        };
+        let earlier = targets::build(context, repo, github, &runs[position + 1..], cache, note);
+        let Some(previous) = earlier.get(&entry.label) else {
+            continue;
+        };
+        if !repo.is_ancestor(&report.commit, &previous.sha) {
+            continue;
+        }
+        entry.was_live = Some(verdict::WasLiveReport {
+            run_id: previous.run_id,
+            run_url: previous.run_url.clone(),
+            commit: previous.sha.clone(),
+            deployed_at: previous.deployed_at.clone(),
+        });
+    }
+    cache.save();
+    if let Some(wait) = github.rate_limited() {
+        stop_for_spent_allowance(wait);
+    }
+}
+
 fn list_runs(context: &Context, repo: &Repo, github: &GitHub, output: &Output) -> ExitCode {
     let runs = collect_runs(context, github, output);
     if let Some(wait) = github.rate_limited() {
