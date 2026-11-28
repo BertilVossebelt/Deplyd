@@ -139,9 +139,14 @@ pub enum Command {
         #[arg(short = 'B', long = "background", global = true)]
         background: bool,
 
-        /// Also start this watch when the machine starts. Implies --background
-        #[arg(long = "at-startup", global = true)]
-        at_startup: bool,
+        /// Also start this watch when you log in. Implies --background
+        #[arg(long = "at-login", global = true, conflicts_with = "at_boot")]
+        at_login: bool,
+
+        /// Also start this watch when the machine starts, logged in or not. For
+        /// servers; needs an elevated shell on Windows. Implies --background
+        #[arg(long = "at-boot", global = true)]
+        at_boot: bool,
 
         /// Hidden: set on the copy that background starts, so it knows it is the
         /// one doing the watching rather than the one asking for it.
@@ -521,18 +526,20 @@ pub fn should_detach(command: &Command) -> bool {
     match command {
         Command::Watch {
             background,
-            at_startup,
+            at_login,
+            at_boot,
             watcher_id,
             ..
-        } => (*background || *at_startup) && watcher_id.is_none(),
+        } => (*background || *at_login || *at_boot) && watcher_id.is_none(),
         _ => false,
     }
 }
 
-/// The command line a boot-time entry should remember. `--at-startup` goes, or
-/// every boot registers another; `--background` stays, or boot starts a watch
-/// with nothing in `deplyd list watchers` and no way to stop it. The repo is
-/// pinned, since a machine starting up is in no directory in particular.
+/// The command line a login or boot entry should remember. `--at-login` and
+/// `--at-boot` go, or every start registers another; `--background` stays, or a
+/// start begins a watch with nothing in `deplyd list watchers` and no way to stop
+/// it. The repo is pinned, since a machine starting up is in no directory in
+/// particular.
 pub fn args_for_startup(given: &[String], repo_root: &str) -> Vec<String> {
     // --watcher-id goes too: it names one run, and a boot that replayed it would
     // beat against a record belonging to a watcher that stopped months ago.
@@ -544,7 +551,7 @@ pub fn args_for_startup(given: &[String], repo_root: &str) -> Vec<String> {
             continue;
         }
         match arg.as_str() {
-            "--at-startup" => {}
+            "--at-login" | "--at-boot" => {}
             "--watcher-id" => skip_next = true,
             _ => args.push(arg.clone()),
         }
@@ -569,7 +576,12 @@ pub fn args_for_startup(given: &[String], repo_root: &str) -> Vec<String> {
 pub fn args_for_watcher(given: &[String], repo_root: &str) -> Vec<String> {
     let mut args: Vec<String> = given
         .iter()
-        .filter(|arg| !matches!(arg.as_str(), "--background" | "-B" | "--at-startup"))
+        .filter(|arg| {
+            !matches!(
+                arg.as_str(),
+                "--background" | "-B" | "--at-login" | "--at-boot"
+            )
+        })
         .cloned()
         .collect();
     if !args.iter().any(|arg| arg == "--repo-path") {
@@ -647,14 +659,14 @@ mod tests {
 
     #[test]
     fn what_boot_remembers_can_be_found_and_stopped_again() {
-        let given: Vec<String> = ["watch", "-E", "production", "--at-startup"]
+        let given: Vec<String> = ["watch", "-E", "production", "--at-login"]
             .iter()
             .map(|s| s.to_string())
             .collect();
         let kept = args_for_startup(&given, "/repo");
 
         assert!(
-            !kept.iter().any(|arg| arg == "--at-startup"),
+            !kept.iter().any(|arg| arg == "--at-login"),
             "or every boot would register another one: {kept:?}"
         );
         assert!(
@@ -670,7 +682,7 @@ mod tests {
 
     #[test]
     fn a_watcher_runs_what_boot_remembers_without_starting_another() {
-        let given: Vec<String> = ["watch", "-E", "production", "--at-startup"]
+        let given: Vec<String> = ["watch", "-E", "production", "--at-login"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -679,7 +691,7 @@ mod tests {
 
         assert!(
             !run.iter()
-                .any(|arg| arg == "--background" || arg == "--at-startup"),
+                .any(|arg| arg == "--background" || arg == "--at-login"),
             "or the watcher detaches yet again: {run:?}"
         );
         assert_eq!(
@@ -692,10 +704,35 @@ mod tests {
     }
 
     #[test]
+    fn a_watch_at_boot_does_not_register_itself_again() {
+        let given: Vec<String> = ["watch", "--anyone", "--at-boot"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let kept = args_for_startup(&given, "/repo");
+        assert!(!kept.iter().any(|arg| arg == "--at-boot"), "{kept:?}");
+        assert!(kept.iter().any(|arg| arg == "--background"), "{kept:?}");
+
+        let run = args_for_watcher(&kept, "/repo");
+        assert!(!run.iter().any(|arg| arg == "--background"), "{run:?}");
+
+        let asked = Cli::try_parse_from(["deplyd", "watch", "--at-boot"]).expect("shape");
+        assert!(should_detach(&asked.command), "it implies the background");
+        assert!(
+            Cli::try_parse_from(["deplyd", "watch", "--at-boot", "--at-login"]).is_err(),
+            "one or the other"
+        );
+        assert!(
+            Cli::try_parse_from(["deplyd", "watch", "--at-startup"]).is_err(),
+            "the old name is gone"
+        );
+    }
+
+    #[test]
     fn boot_does_not_inherit_one_run_s_identity() {
         // --watcher-id names a single run. Replayed at boot it would stamp a
         // record made months ago, so the new watcher would be invisible.
-        let given: Vec<String> = ["watch", "--watcher-id", "abc123", "--at-startup"]
+        let given: Vec<String> = ["watch", "--watcher-id", "abc123", "--at-login"]
             .iter()
             .map(|s| s.to_string())
             .collect();
@@ -749,7 +786,7 @@ mod tests {
             "deplyd",
             "watch",
             "--background",
-            "--at-startup",
+            "--at-login",
             "--watcher-id",
             "abc123",
         ])
@@ -759,8 +796,8 @@ mod tests {
             "the id has to win over the flags, or the flags spawn for ever"
         );
 
-        // And --at-startup alone still detaches: it implies the background.
-        let booted = Cli::try_parse_from(["deplyd", "watch", "--at-startup"]).expect("shape");
+        // And --at-login alone still detaches: it implies the background.
+        let booted = Cli::try_parse_from(["deplyd", "watch", "--at-login"]).expect("shape");
         assert!(should_detach(&booted.command));
 
         // Nothing else detaches, whatever it is given.

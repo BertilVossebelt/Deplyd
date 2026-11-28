@@ -1,8 +1,12 @@
 //! Watchers that come back when the machine does.
 //!
-//! Each platform's way in is a file: a `.cmd` in the Startup folder on Windows,
-//! a LaunchAgent plist on macOS, a systemd user unit on Linux. No installer, no
-//! privileges.
+//! At login, each platform's way in is a file: a `.cmd` in the Startup folder on
+//! Windows, a LaunchAgent plist on macOS, a systemd user unit on Linux. No
+//! installer, no privileges.
+//!
+//! At boot, before anyone logs in, it is a scheduled task on Windows, which needs
+//! an elevated shell, and the same user unit on Linux with lingering turned on.
+//! macOS is not offered: it would take a LaunchDaemon and root.
 //!
 //! The file runs `deplyd watch start <id>`, not the watch itself. deplyd
 //! does not remove startup files, so turning one off is a line in the record it
@@ -23,6 +27,9 @@ pub struct Entry {
     /// What was written, and where. The file stays, so it can be named for
     /// anyone who wants to remove it by hand.
     pub os_file: String,
+    /// Starts when the machine does, rather than when someone logs in.
+    #[serde(default)]
+    pub at_boot: bool,
 }
 
 impl Entry {
@@ -180,6 +187,62 @@ pub fn os_file(platform: Platform, id: &str, exe: &str) -> (String, String) {
              WantedBy=default.target\n"
         ),
     )
+}
+
+/// The scheduled task a watch at boot is on Windows.
+pub fn boot_task_name(id: &str) -> String {
+    format!("deplyd-{id}")
+}
+
+/// What `schtasks` is given to start a watch at boot as `account`. No password is
+/// stored, so the task runs without a login. The minute's delay gives the network
+/// time to come up.
+pub fn boot_task_args(id: &str, exe: &str, account: &str) -> Vec<String> {
+    let command = format!("\"{exe}\" watch start {id}");
+    [
+        "/create",
+        "/tn",
+        &boot_task_name(id),
+        "/sc",
+        "onstart",
+        "/delay",
+        "0001:00",
+        "/ru",
+        account,
+        "/np",
+        "/tr",
+        &command,
+        "/f",
+    ]
+    .iter()
+    .map(|arg| arg.to_string())
+    .collect()
+}
+
+/// Makes a watch start at boot and returns what was written, for the record.
+pub fn install_at_boot(id: &str, exe: &str) -> Result<String, String> {
+    let platform = Platform::here();
+    if platform == Platform::MacOs {
+        return Err("--at-boot is not offered on macOS. --at-login is.".to_string());
+    }
+
+    if platform == Platform::Windows {
+        let domain = std::env::var("USERDOMAIN").unwrap_or_default();
+        let user = std::env::var("USERNAME")
+            .map_err(|_| "USERNAME is not set, so there is no account to run as".to_string())?;
+        let account = if domain.is_empty() {
+            user
+        } else {
+            format!("{domain}\\{user}")
+        };
+        crate::gateway::boot::schedule_task(&boot_task_args(id, exe, &account))?;
+        return Ok(format!("Task Scheduler: {}", boot_task_name(id)));
+    }
+
+    // Before the unit, so a refusal leaves nothing behind without a record.
+    crate::gateway::boot::keep_user_services_running()?;
+    let written = install(id, exe)?;
+    Ok(written.display().to_string())
 }
 
 /// Writes the platform's file and returns where it went. On Linux it also makes

@@ -269,7 +269,8 @@ fn main() -> ExitCode {
     if let (
         true,
         Command::Watch {
-            at_startup,
+            at_login,
+            at_boot,
             startup_id,
             ..
         },
@@ -279,8 +280,8 @@ fn main() -> ExitCode {
         // Registered first: a watch that cannot be written into the startup
         // folder should say so before one runs that will not come back.
         let mut startup_id = startup_id.clone().unwrap_or_default();
-        if *at_startup {
-            match register_at_startup(&repo) {
+        if *at_login || *at_boot {
+            match register_at_start(&repo, *at_boot) {
                 Ok(id) => startup_id = id,
                 Err(why) => render::stop(&why, &["Nothing was started.".into()]),
             }
@@ -1863,7 +1864,7 @@ fn save_settings(settings: &Settings) {
 
 /// Writes this watch into wherever the machine looks at login. The arguments are
 /// this run's own, minus the flag that asked for it. Returns the entry's id.
-fn register_at_startup(repo: &Repo) -> Result<String, String> {
+fn register_at_start(repo: &Repo, at_boot: bool) -> Result<String, String> {
     use deplyd_core::startup::{self, Entry};
 
     let exe = std::env::current_exe()
@@ -1875,8 +1876,13 @@ fn register_at_startup(repo: &Repo) -> Result<String, String> {
     let root = repo.root().display().to_string();
     let args = cli::args_for_startup(&given, &root);
 
-    // Asking twice should not mean two of them at every boot.
-    if let Some(mut existing) = startup::already_registered(&root, &args) {
+    // Asking twice should not mean two of them at every start.
+    let held: Vec<Entry> = startup::all()
+        .into_iter()
+        .filter(|entry| entry.at_boot == at_boot)
+        .collect();
+    if let Some(existing) = startup::matching(&held, &root, &args) {
+        let mut existing = existing.clone();
         if !existing.enabled {
             existing = startup::set_enabled(&existing.id, true)?;
         }
@@ -1885,18 +1891,23 @@ fn register_at_startup(repo: &Repo) -> Result<String, String> {
     }
 
     let id = startup::new_id(std::process::id());
-    let written = startup::install(&id, &exe)?;
+    let written = if at_boot {
+        startup::install_at_boot(&id, &exe)?
+    } else {
+        startup::install(&id, &exe)?.display().to_string()
+    };
     let entry = Entry {
         id: id.clone(),
         args,
         repo: repo.root().display().to_string(),
         enabled: true,
         created_at: deplyd_core::watchers::now(),
-        os_file: written.display().to_string(),
+        os_file: written.clone(),
+        at_boot,
     };
     entry
         .save()
-        .map_err(|error| format!("Wrote {}, but not its record: {error}", written.display()))?;
+        .map_err(|error| format!("Wrote {written}, but not its record: {error}"))?;
 
     render::startup_registered(&entry);
     Ok(id)
@@ -1943,7 +1954,7 @@ fn run_boot_entry(id: Option<&str>) {
         let message = format!("{} no longer starts at boot.", entry.id);
         render::stop(
             &message,
-            &["Run the watch with --at-startup again to turn it back on.".into()],
+            &["Run the watch with --at-login or --at-boot again to turn it back on.".into()],
         );
     }
     let held = deplyd_core::watchers::all();
@@ -2513,17 +2524,20 @@ fn show_self_check() {
     // directory, and "only inside" would be a comfortable lie.
     let booted = deplyd_core::startup::all();
     match deplyd_core::startup::os_location() {
-        Ok(where_) if !booted.is_empty() => {
+        Ok(_) if !booted.is_empty() => {
             println!(
-                "  and at startup      {} entry in {}",
-                booted.len(),
-                where_.display()
+                "  and at login, boot  {} entry, each where you asked:",
+                booted.len()
             );
-            println!("                      written when you asked with --at-startup");
+            for entry in &booted {
+                println!("                      {}", entry.os_file);
+            }
+            println!("                      written when you asked with --at-login or --at-boot");
         }
         Ok(where_) => {
-            println!("  and at startup      nothing. --at-startup would write one into");
+            println!("  and at login, boot  nothing. --at-login would write one into");
             println!("                      {}", where_.display());
+            println!("                      --at-boot a scheduled task, or a lingering user unit");
         }
         Err(_) => {}
     }

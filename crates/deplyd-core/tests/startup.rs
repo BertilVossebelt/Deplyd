@@ -98,6 +98,38 @@ fn each_platform_looks_somewhere_different() {
 }
 
 #[test]
+fn the_boot_task_runs_as_the_account_without_a_password() {
+    let args = deplyd_core::startup::boot_task_args(
+        "abc123",
+        r"C:\Program Files\deplyd\deplyd.exe",
+        r"OPG\admin",
+    );
+    let value = |flag: &str| {
+        let at = args.iter().position(|arg| arg == flag);
+        at.map(|at| args[at + 1].clone())
+    };
+
+    assert_eq!(value("/sc").as_deref(), Some("onstart"), "{args:?}");
+    assert_eq!(value("/ru").as_deref(), Some(r"OPG\admin"), "{args:?}");
+    assert_eq!(value("/tn").as_deref(), Some("deplyd-abc123"), "{args:?}");
+    // /np stores no password, so the task runs without anyone logged in.
+    assert!(args.iter().any(|arg| arg == "/np"), "{args:?}");
+    // Quoted, or a path with a space runs C:\Program with the rest as arguments.
+    assert_eq!(
+        value("/tr").as_deref(),
+        Some(r#""C:\Program Files\deplyd\deplyd.exe" watch start abc123"#),
+        "{args:?}"
+    );
+}
+
+#[test]
+fn an_entry_written_before_boot_existed_reads_as_one_at_login() {
+    let old = r#"{"id":"abc","args":[],"repo":"/r","enabled":true,"created_at":0,"os_file":"x"}"#;
+    let entry: deplyd_core::startup::Entry = serde_json::from_str(old).expect("still reads");
+    assert!(!entry.at_boot);
+}
+
+#[test]
 fn two_registrations_in_one_second_are_still_two_different_entries() {
     // Time alone collides, and the loser's record is overwritten while its
     // startup file stays behind - running a watch nothing has a record of.
@@ -117,6 +149,7 @@ fn asking_for_the_same_watch_twice_finds_the_one_already_there() {
         enabled: true,
         created_at: 0,
         os_file: format!("/startup/deplyd-{id}.cmd"),
+        at_boot: false,
     };
 
     let held = vec![
