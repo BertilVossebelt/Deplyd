@@ -33,11 +33,17 @@ switch ($event.kind) {
 [void][Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]
 
 $template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(
-    [Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+    [Windows.UI.Notifications.ToastTemplateType]::ToastImageAndText02)
 
 $texts = $template.GetElementsByTagName('text')
 $texts.Item(0).AppendChild($template.CreateTextNode($headline)) | Out-Null
 $texts.Item(1).AppendChild($template.CreateTextNode($event.title)) | Out-Null
+
+# The logo next to this script, if you copied it along.
+$logo = Join-Path $PSScriptRoot 'deplyd.png'
+if (Test-Path $logo) {
+    $template.GetElementsByTagName('image').Item(0).SetAttribute('src', "file:///$logo")
+}
 
 # Borrowing PowerShell's own identity, which Windows already knows about.
 # Without a registered sender nothing is shown at all.
