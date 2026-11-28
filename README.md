@@ -1,4 +1,4 @@
-# Deplyd
+# <img src="docs/logo/deplyd-icon.svg" alt="" height="40" align="absmiddle"> Deplyd
 
 _Is my pull request deployed?_
 
