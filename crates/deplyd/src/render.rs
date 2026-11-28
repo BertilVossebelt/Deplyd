@@ -836,7 +836,7 @@ pub fn config(context: &Context) {
         println!(
             "{:<LABEL$} {}  {DIM}({where_it_is}){DIM:#}",
             "Overrides",
-            shown_path(path)
+            term::link(&shown_path(path), &term::file_url(path))
         );
     } else {
         println!(

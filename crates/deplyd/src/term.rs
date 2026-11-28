@@ -133,6 +133,16 @@ pub fn link(text: &str, url: &str) -> String {
     format!("\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\")
 }
 
+/// A `file://` address for a local file, so a terminal link opens it.
+pub fn file_url(path: &std::path::Path) -> String {
+    let text = path
+        .display()
+        .to_string()
+        .replace('\\', "/")
+        .replace(' ', "%20");
+    format!("file:///{}", text.trim_start_matches('/'))
+}
+
 /// Where a repository lives on the web, for building links into it.
 #[derive(Debug, Clone, Default)]
 pub struct WebBase(pub String);
