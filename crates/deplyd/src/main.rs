@@ -89,7 +89,7 @@ fn main() -> ExitCode {
             return run_at_startup(id.as_deref());
         }
         Command::Watch {
-            action: Some(WatchAction::Run { id }),
+            action: Some(WatchAction::Start { id }),
             ..
         } => {
             run_boot_entry(id.as_deref());
@@ -1838,7 +1838,7 @@ fn run_at_startup(id: Option<&str>) -> ExitCode {
     }
 }
 
-/// `watch run`: starts a watch that starts at boot now, without waiting for the
+/// `watch start`: starts a watch that starts at boot now, without waiting for the
 /// next boot.
 fn run_boot_entry(id: Option<&str>) {
     let hint = ["deplyd list watchers lists them.".to_string()];
@@ -1866,7 +1866,7 @@ fn run_boot_entry(id: Option<&str>) {
 
 /// Starts the watch a boot entry keeps, as a detached copy of deplyd.
 fn start_boot_entry(entry: &deplyd_core::startup::Entry) -> Result<(), String> {
-    // entry.id, not the argument: `find` accepts a prefix, so `watch run abc`
+    // entry.id, not the argument: `find` accepts a prefix, so `watch start abc`
     // for abc123 would write into abc.log while everything else says abc123.
     let log = deplyd_core::startup::directory().join(format!("{}.log", entry.id));
     let mut args = entry.args.clone();
@@ -1908,7 +1908,7 @@ fn watchers(action: &WatchAction) {
         // Everything else `watch` can be asked is handled before this point.
         WatchAction::Pr { .. }
         | WatchAction::Commit { .. }
-        | WatchAction::Run { .. }
+        | WatchAction::Start { .. }
         | WatchAction::Startup { .. } => {
             unreachable!("handled earlier")
         }
