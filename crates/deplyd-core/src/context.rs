@@ -464,7 +464,7 @@ impl Context {
     pub fn version_checks(&self) -> &[VersionCheck] {
         self.overrides
             .as_ref()
-            .map_or(&[], |overrides| overrides.version.as_slice())
+            .map_or(&[], |overrides| overrides.verify.as_slice())
     }
 
     /// The version check for a target in the chosen environment, if one is set.

@@ -100,7 +100,7 @@ pub struct Override {
     pub group_merged_commits: bool,
     /// Endpoints where a server says which commit it runs.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub version: Vec<VersionCheck>,
+    pub verify: Vec<VersionCheck>,
 }
 
 /// One endpoint to ask. Without `environment` or `target` it applies to all of them.

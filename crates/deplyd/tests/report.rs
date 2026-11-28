@@ -64,7 +64,7 @@ fn a_change_inside_the_deploy_reads_as_deployd_and_exits_one() {
 
 /// The same deploy, with a version endpoint set for its target.
 fn with_version(world: &Deployed) {
-    let settings = r#"{ "version": [{ "target": "API", "url": "https://api.example.com/version", "field": "commit" }] }"#;
+    let settings = r#"{ "verify": [{ "target": "API", "url": "https://api.example.com/version", "field": "commit" }] }"#;
     world.sandbox.write(".deplyd.json", settings);
 }
 

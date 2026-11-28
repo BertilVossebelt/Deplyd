@@ -240,7 +240,7 @@ deplyd status pr 412 -E production
 
 `7` means the change is in the deployed commit, but a newer deploy did not complete,
 the commit could not be read reliably, or the server runs another commit. Accept `0`
-and `1` to be strict, or only `0` when every target has a `version` endpoint.
+and `1` to be strict, or only `0` when every target is in `verify`.
 
 `watch` exits on the same codes. While a server still runs the old commit, it keeps
 waiting.
@@ -256,10 +256,10 @@ Per target:
 |-------------|-------------------------------------------------------------------------------|
 | the date    | when that target finished deploying, not when the commit was written          |
 | `DEPLYD`    | built and released, with no newer deploy failing or in flight                 |
-| `VERIFIED`  | `DEPLYD`, and the server's `version` endpoint runs the same commit             |
+| `VERIFIED`  | `DEPLYD`, and the server's version endpoint runs the same commit              |
 | `UNCERTAIN` | a newer deploy did not complete, the commit could not be read reliably, or the server runs another commit |
 | `because`   | what made it uncertain: the run that failed, or the reading that did not hold |
-| `server`    | the commit the `version` endpoint named, or why it could not be asked          |
+| `server`    | the commit the version endpoint named, or why it could not be asked           |
 | `skipped`   | steps the run skipped. Changes to those are not live                          |
 
 Per change:
@@ -276,7 +276,7 @@ Per change:
 
 `DEPLYD` means the code was built and the deploy ran to completion. Nothing outside the
 server can prove the process actually cycled. If the server tells which commit it runs,
-set `version` and deplyd asks it: a match is `VERIFIED`. If the server cannot be asked,
+set `verify` and deplyd asks it: a match is `VERIFIED`. If the server cannot be asked,
 the target stays `DEPLYD`.
 
 ## Adapting it to your repo
@@ -302,7 +302,7 @@ fixes.
   },
   "syncBranches": ["main", "staging"],
   "groupMergedCommits": true,
-  "version": [
+  "verify": [
     { 
       "environment": "production",
       "target": "API",
@@ -323,7 +323,7 @@ fixes.
 | `scopes`                        | which paths a target covers. Keyed by the label reported                    |
 | `syncBranches`                  | a squash-merged pull request from one of these branches, like `main` into `staging`, showing up as a change. Costs one GitHub request per pull request, once |
 | `groupMergedCommits`            | each commit of a pull request merged with a merge commit showing up as its own row. `true` shows one row per pull request. Costs one git call per merge, once |
-| `version`                       | no proof that the server runs the deployed commit. `url` is asked with a GET on every look. `field` is a dotted path to the commit in a JSON answer; without it the whole answer is read. The commit may sit inside other text, like `0.2.829+b23de9a393`, and may be short. Without `environment` or `target` it applies to all of them. The first match wins |
+| `verify`                        | no proof that the server runs the deployed commit. `url` is asked with a GET on every look. `field` is a dotted path to the commit in a JSON answer; without it the whole answer is read. The commit may sit inside other text, like `0.2.829+b23de9a393`, and may be short. Without `environment` or `target` it applies to all of them. The first match wins |
 
 ### What detection looks for
 
@@ -342,7 +342,7 @@ optional: a repo with one `deploy.yml` and none at all works.
 
 Deplyd never writes to GitHub and never changes your code. The dangerous operations do not exist rather than being refused: every git call names
 a verb from a fixed set with no `push` and no `checkout`, and every GitHub request is
-one of a few GET routes with no method to set. A `version` address gets a plain GET, without your GitHub token. Because a compiled binary cannot audit
+one of a few GET routes with no method to set. A `verify` address gets a plain GET, without your GitHub token. Because a compiled binary cannot audit
 the source it came from, every run exercises its own refusal paths first, and a build
 whose guard has been weakened refuses to read a repository at all. This stops accidents, not someone determined to get around them.
 
