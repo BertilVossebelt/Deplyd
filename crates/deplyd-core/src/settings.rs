@@ -98,6 +98,25 @@ pub struct Override {
     /// Shows a pull request merged with a merge commit as one row, instead of a row
     /// per commit in it. Written even when off, so `config init` shows it.
     pub group_merged_commits: bool,
+    /// Endpoints where a server says which commit it runs.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub version: Vec<VersionCheck>,
+}
+
+/// One endpoint to ask. Without `environment` or `target` it applies to all of them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct VersionCheck {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    /// A label as deplyd reports it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    pub url: String,
+    /// A dotted path into a JSON answer, like `build.commit`. Without it the whole
+    /// answer is the commit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
 }
 
 impl Override {

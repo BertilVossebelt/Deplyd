@@ -15,6 +15,7 @@ pub mod settings;
 pub mod startup;
 pub mod targets;
 pub mod verdict;
+pub mod version;
 pub mod watch;
 pub mod watchers;
 pub mod when;

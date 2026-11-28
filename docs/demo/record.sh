@@ -46,7 +46,7 @@ sh "$here/build-demo.sh" "$work" >/dev/null
   export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0
   export DEPLYD_STUB_DIR="$work/stub" COLUMNS=100 CLICOLOR_FORCE=1
 
-  # deplyd exits 2 when a change is not deployed, which is the point of scene 2.
+  # deplyd exits 3 when a change is not deployed, which is the point of scene 2.
   "$bin" status        > "$work/sc1.ansi" 2>&1 || true
   "$bin" status pr 412 > "$work/sc2.ansi" 2>&1 || true
 

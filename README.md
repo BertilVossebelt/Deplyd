@@ -120,7 +120,7 @@ succeeding or failing, and a change crossing from pending to live. `-E`, `-A` an
 
 ```bash
 deplyd watch --anyone -E production
-deplyd watch pr 412 --for 2h          # exits 0 the moment it is live
+deplyd watch pr 412 --for 2h          # exits 0 or 1 the moment it is live
 deplyd watch commit HEAD              # the same, for any ref
 deplyd watch --every 5m --json        # one JSON object per line, per event
 ```
@@ -223,21 +223,27 @@ watch carries on.
 `status pr` and `status commit` exit on their verdict, so no parsing is needed:
 
 ```bash
-deplyd status pr 412 -E production || echo "not deployed"
+deplyd status pr 412 -E production
+[ $? -le 1 ] || echo "not deployed"
 ```
 
 | Exit |                                                              |
 |------|--------------------------------------------------------------|
-| `0`  | deployed, on evidence with nothing shaky about it            |
-| `2`  | not deployed, including a change no target covers            |
-| `3`  | reverted                                                     |
-| `4`  | not merged                                                   |
-| `5`  | no such pull request, or no access to it                     |
-| `6`  | deployed, but a target is `UNCERTAIN`: read the report first |
-| `1`  | could not run                                                |
+| `0`  | deployed, and every server confirms it: `VERIFIED`           |
+| `1`  | deployed, on evidence with nothing shaky about it            |
+| `3`  | not deployed, including a change no target covers            |
+| `4`  | reverted                                                     |
+| `5`  | not merged                                                   |
+| `6`  | no such pull request, or no access to it                     |
+| `7`  | deployed, but a target is `UNCERTAIN`: read the report first |
+| `2`  | could not run                                                |
 
-`6` means the change is in the deployed commit, but a newer deploy did not complete or
-the commit could not be read reliably. Accept only `0` to be strict.
+`7` means the change is in the deployed commit, but a newer deploy did not complete,
+the commit could not be read reliably, or the server runs another commit. Accept `0`
+and `1` to be strict, or only `0` when every target has a `version` endpoint.
+
+`watch` exits on the same codes. While a server still runs the old commit, it keeps
+waiting.
 
 `--json` prints one document and nothing else. `deplyd status --json` lists every target
 and change, and exits `0` whenever it could answer at all.
@@ -250,8 +256,10 @@ Per target:
 |-------------|-------------------------------------------------------------------------------|
 | the date    | when that target finished deploying, not when the commit was written          |
 | `DEPLYD`    | built and released, with no newer deploy failing or in flight                 |
-| `UNCERTAIN` | a newer deploy did not complete, or the commit could not be read reliably     |
+| `VERIFIED`  | `DEPLYD`, and the server's `version` endpoint runs the same commit             |
+| `UNCERTAIN` | a newer deploy did not complete, the commit could not be read reliably, or the server runs another commit |
 | `because`   | what made it uncertain: the run that failed, or the reading that did not hold |
+| `server`    | the commit the `version` endpoint named, or why it could not be asked          |
 | `skipped`   | steps the run skipped. Changes to those are not live                          |
 
 Per change:
@@ -259,6 +267,7 @@ Per change:
 |                                |                                                                             |
 |--------------------------------|-----------------------------------------------------------------------------|
 | `DEPLYD in <sha>`              | it is in the deployed commit                                                |
+| `VERIFIED in <sha>`            | it is in the deployed commit, and the server runs that commit               |
 | `DEPLYD in <sha> as a copy`    | the commit is absent but the same change is there, cherry-picked or rebased |
 | `REVERTED undone before <sha>` | it shipped, then was undone before the deployed commit                      |
 | `NOT DEPLYD deployed <sha>`    | neither the commit nor an equivalent change is there                        |
@@ -266,7 +275,9 @@ Per change:
 | `NOT COVERED`                  | it changed no path any target covers                                        |
 
 `DEPLYD` means the code was built and the deploy ran to completion. Nothing outside the
-server can prove the process actually cycled, which is why it is not `VERIFIED`.
+server can prove the process actually cycled. If the server tells which commit it runs,
+set `version` and deplyd asks it: a match is `VERIFIED`. If the server cannot be asked,
+the target stays `DEPLYD`.
 
 ## Adapting it to your repo
 
@@ -290,7 +301,15 @@ fixes.
     "WEB": ["services/web"]
   },
   "syncBranches": ["main", "staging"],
-  "groupMergedCommits": true
+  "groupMergedCommits": true,
+  "version": [
+    { 
+      "environment": "production",
+      "target": "API",
+      "url": "https://api.example.com/version",
+      "field": "build.commit"
+    }
+  ]
 }
 ```
 
@@ -304,6 +323,7 @@ fixes.
 | `scopes`                        | which paths a target covers. Keyed by the label reported                    |
 | `syncBranches`                  | a squash-merged pull request from one of these branches, like `main` into `staging`, showing up as a change. Costs one GitHub request per pull request, once |
 | `groupMergedCommits`            | each commit of a pull request merged with a merge commit showing up as its own row. `true` shows one row per pull request. Costs one git call per merge, once |
+| `version`                       | no proof that the server runs the deployed commit. `url` is asked with a GET on every look. `field` is a dotted path to the commit in a JSON answer; without it the whole answer is read. The commit may sit inside other text, like `0.2.829+b23de9a393`, and may be short. Without `environment` or `target` it applies to all of them. The first match wins |
 
 ### What detection looks for
 
@@ -322,7 +342,7 @@ optional: a repo with one `deploy.yml` and none at all works.
 
 Deplyd never writes to GitHub and never changes your code. The dangerous operations do not exist rather than being refused: every git call names
 a verb from a fixed set with no `push` and no `checkout`, and every GitHub request is
-one of a few GET routes with no method to set. Because a compiled binary cannot audit
+one of a few GET routes with no method to set. A `version` address gets a plain GET, without your GitHub token. Because a compiled binary cannot audit
 the source it came from, every run exercises its own refusal paths first, and a build
 whose guard has been weakened refuses to read a repository at all. This stops accidents, not someone determined to get around them.
 
@@ -334,6 +354,7 @@ $ deplyd check
   write refusals      PASS  8 of 8 refused
   reads still work    PASS  5 of 5 allowed
   github routes       PASS  7 routes, all GET, all inside the repo
+  version address      PASS  GET only, http or https, no GitHub token
   hooks               none registered, so nothing else is ever started
 ```
 

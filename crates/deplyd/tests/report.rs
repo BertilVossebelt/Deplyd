@@ -13,6 +13,7 @@ struct Deployed {
     sandbox: Sandbox,
     inside: String,
     after: String,
+    deployed_sha: String,
 }
 
 fn deployed(skipped: &[&str]) -> Deployed {
@@ -44,11 +45,12 @@ fn deployed(skipped: &[&str]) -> Deployed {
         sandbox,
         inside,
         after,
+        deployed_sha,
     }
 }
 
 #[test]
-fn a_change_inside_the_deploy_reads_as_deployd_and_exits_zero() {
+fn a_change_inside_the_deploy_reads_as_deployd_and_exits_one() {
     let world = deployed(&[]);
     let (output, code) =
         world
@@ -57,11 +59,78 @@ fn a_change_inside_the_deploy_reads_as_deployd_and_exits_zero() {
 
     assert!(output.contains("DEPLYD"), "got:\n{output}");
     assert!(!output.contains("NOT DEPLYD"), "got:\n{output}");
+    assert_eq!(code, 1);
+}
+
+/// The same deploy, with a version endpoint set for its target.
+fn with_version(world: &Deployed) {
+    let settings = r#"{ "version": [{ "target": "API", "url": "https://api.example.com/version", "field": "commit" }] }"#;
+    world.sandbox.write(".deplyd.json", settings);
+}
+
+const VERSION_STUB: &str = "version-api-example-com-version.txt";
+
+#[test]
+fn a_server_running_the_deployed_commit_reads_as_verified_and_exits_zero() {
+    let world = deployed(&[]);
+    with_version(&world);
+    let short: String = world.deployed_sha.chars().take(7).collect();
+    world
+        .sandbox
+        .stub(VERSION_STUB, &format!(r#"{{ "commit": "{short}" }}"#));
+
+    let (output, code) =
+        world
+            .sandbox
+            .deplyd_stubbed(&["status", "pr", "101", "-A", "Ada Lovelace"]);
+    let json =
+        world
+            .sandbox
+            .deplyd_stdout(&["status", "pr", "101", "-A", "Ada Lovelace", "--json"]);
+
+    assert!(output.contains("VERIFIED"), "got:\n{output}");
     assert_eq!(code, 0);
+    let parsed: serde_json::Value =
+        serde_json::from_str(json.trim()).unwrap_or_else(|e| panic!("{e}\n{json}"));
+    assert_eq!(parsed["change"]["status"], "verified");
+    assert_eq!(parsed["targets"][0]["server"]["verified"], true);
 }
 
 #[test]
-fn a_change_after_the_deploy_reads_as_not_deployd_and_exits_two() {
+fn a_server_running_another_commit_reads_as_uncertain() {
+    let world = deployed(&[]);
+    with_version(&world);
+    world
+        .sandbox
+        .stub(VERSION_STUB, r#"{ "commit": "1234567" }"#);
+
+    let (output, code) =
+        world
+            .sandbox
+            .deplyd_stubbed(&["status", "pr", "101", "-A", "Ada Lovelace"]);
+
+    assert!(output.contains("UNCERTAIN"), "got:\n{output}");
+    assert!(output.contains("the server runs 1234567"), "got:\n{output}");
+    assert_eq!(code, 7);
+}
+
+#[test]
+fn a_server_that_cannot_be_asked_leaves_the_verdict_alone() {
+    let world = deployed(&[]);
+    with_version(&world);
+
+    let (output, code) =
+        world
+            .sandbox
+            .deplyd_stubbed(&["status", "pr", "101", "-A", "Ada Lovelace"]);
+
+    assert!(output.contains("could not ask"), "got:\n{output}");
+    assert!(!output.contains("VERIFIED"), "got:\n{output}");
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn a_change_after_the_deploy_reads_as_not_deployd_and_exits_three() {
     let world = deployed(&[]);
     let (output, code) =
         world
@@ -69,7 +138,7 @@ fn a_change_after_the_deploy_reads_as_not_deployd_and_exits_two() {
             .deplyd_stubbed(&["status", "pr", "102", "-A", "Ada Lovelace"]);
 
     assert!(output.contains("NOT DEPLYD"), "got:\n{output}");
-    assert_eq!(code, 2);
+    assert_eq!(code, 3);
 }
 
 #[test]
@@ -86,14 +155,14 @@ fn the_same_question_about_a_commit_gives_the_same_answer() {
         "a commit is labelled as a commit:\n{inside}"
     );
     assert!(!inside.contains("PR #"), "and never as a pull request");
-    assert_eq!(inside_code, 0);
+    assert_eq!(inside_code, 1);
 
     let (after, after_code) =
         world
             .sandbox
             .deplyd_stubbed(&["status", "commit", &world.after, "-A", "Ada Lovelace"]);
     assert!(after.contains("NOT DEPLYD"), "got:\n{after}");
-    assert_eq!(after_code, 2);
+    assert_eq!(after_code, 3);
 }
 
 #[test]
@@ -253,7 +322,7 @@ fn paging_past_the_end_says_so_rather_than_counting_backwards() {
 }
 
 #[test]
-fn a_pull_request_that_does_not_exist_exits_five() {
+fn a_pull_request_that_does_not_exist_exits_six() {
     let world = deployed(&[]);
     let (output, code) =
         world
@@ -261,7 +330,7 @@ fn a_pull_request_that_does_not_exist_exits_five() {
             .deplyd_stubbed(&["status", "pr", "999", "-A", "Ada Lovelace"]);
 
     assert!(output.contains("not found"), "got:\n{output}");
-    assert_eq!(code, 5);
+    assert_eq!(code, 6);
 }
 
 #[test]
@@ -276,7 +345,7 @@ fn a_commit_this_clone_does_not_have_is_refused_clearly() {
     ]);
 
     assert!(output.contains("No such commit"), "got:\n{output}");
-    assert_eq!(code, 1, "deplyd could not answer, which is not a verdict");
+    assert_eq!(code, 2, "deplyd could not answer, which is not a verdict");
 }
 
 #[test]
@@ -312,7 +381,7 @@ fn a_change_outside_every_scope_shows_what_was_compared() {
         "and the files it compared"
     );
     assert!(output.contains("\"scopes\""), "and how to fix it");
-    assert_eq!(code, 2);
+    assert_eq!(code, 3);
 }
 
 #[test]
@@ -327,7 +396,7 @@ fn an_unreadable_settings_file_stops_rather_than_being_ignored() {
     let (output, code) = sandbox.deplyd_stubbed(&["config"]);
     assert!(output.contains("could not be read"), "got:\n{output}");
     assert!(output.contains(".deplyd.json"), "and names the file");
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
 }
 
 #[test]
@@ -358,7 +427,7 @@ fn runs_that_never_succeeded_are_not_reported_as_unrecognised_jobs() {
         !output.contains("recognised"),
         "it should not send them looking at job names:\n{output}"
     );
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
 }
 
 #[test]
@@ -375,7 +444,7 @@ fn a_workflow_that_never_ran_says_that_instead() {
         output.contains("No production deploy runs found"),
         "got:\n{output}"
     );
-    assert_eq!(code, 1);
+    assert_eq!(code, 2);
 }
 
 #[test]
@@ -414,7 +483,7 @@ fn init_writes_what_detection_found_and_leaves_the_repo_alone() {
     // And running it again refuses rather than overwriting.
     let (again, again_code) = sandbox.deplyd_stubbed(&["config", "init"]);
     assert!(again.contains("already a settings file"), "got:\n{again}");
-    assert_eq!(again_code, 1);
+    assert_eq!(again_code, 2);
 
     // --force rewrites it.
     let (forced, forced_code) = sandbox.deplyd_stubbed(&["config", "init", "--force"]);
@@ -435,7 +504,7 @@ fn remember_keeps_a_default_and_says_where() {
 
     let (bad, bad_code) = sandbox.deplyd_stubbed(&["remember", "nonsense", "x"]);
     assert!(bad.contains("What should be remembered?"), "got:\n{bad}");
-    assert_eq!(bad_code, 1);
+    assert_eq!(bad_code, 2);
 }
 
 #[test]
@@ -533,7 +602,7 @@ fn a_spent_allowance_is_said_rather_than_reported_as_nothing() {
         "and must not pass the empty answer off as a finding, got:
 {output}"
     );
-    assert_eq!(code, 1, "deplyd could not answer, which is not a verdict");
+    assert_eq!(code, 2, "deplyd could not answer, which is not a verdict");
 }
 
 #[test]
