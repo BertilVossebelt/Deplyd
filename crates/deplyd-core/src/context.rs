@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 
 use crate::detect::{DEFAULT_IGNORE_JOBS, WorkflowFacts, facts_from_str, segments};
 use crate::settings::{Override, OverrideLocation, Settings, VersionCheck, override_location};
@@ -22,7 +22,7 @@ pub const ENVIRONMENT_ALIASES: &[(&str, &[&str])] = &[
 const GLUED_TO_ALIASES: &[&str] = &["deploy", "release", "publish", "ship"];
 
 /// `cd` as a whole word, so `cd.yml` and `ci-cd.yml` match but `cdn-purge` does not.
-pub const DEFAULT_DEPLOY_PATTERN: &str = r"deploy|release|publish|ship|\bcd\b";
+pub const DEFAULT_DEPLOY_PATTERN: &str = r"\b(deploy|release|publish|ship)|\bcd\b";
 
 #[derive(Debug)]
 pub enum ContextError {
@@ -208,8 +208,10 @@ impl Context {
             .and_then(|o| o.deploy_pattern.clone())
             .unwrap_or_else(|| DEFAULT_DEPLOY_PATTERN.to_string());
 
-        let matcher =
-            Regex::new(&deploy_pattern).map_err(|error| ContextError::BadDeployPattern {
+        let matcher = RegexBuilder::new(&deploy_pattern)
+            .case_insensitive(true)
+            .build()
+            .map_err(|error| ContextError::BadDeployPattern {
                 pattern: deploy_pattern.clone(),
                 reason: error.to_string(),
             })?;
@@ -217,7 +219,7 @@ impl Context {
         let mut deploy_workflows: Vec<usize> = facts
             .iter()
             .enumerate()
-            .filter(|(_, fact)| matcher.is_match(&format!("{} {}", fact.file, fact.name)))
+            .filter(|(_, fact)| names_a_deploy(&matcher, fact))
             .map(|(index, _)| index)
             .collect();
 
@@ -558,6 +560,16 @@ impl Context {
             format!("{} ", self.environment)
         }
     }
+}
+
+/// Whether a workflow's file or name matches the deploy pattern, as written or
+/// split into words, so `auto_deploy.yml` and `autoDeploy` match too.
+fn names_a_deploy(matcher: &Regex, facts: &WorkflowFacts) -> bool {
+    let written = format!("{} {}", facts.file, facts.name);
+    let words = [segments(&facts.file), segments(&facts.name)]
+        .concat()
+        .join(" ");
+    matcher.is_match(&written) || matcher.is_match(&words)
 }
 
 /// Splits a deployment environment like "Production – opg-shop" into the kind

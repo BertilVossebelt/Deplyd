@@ -919,7 +919,7 @@ on:
   push:
     branches: [main]
 jobs:
-  deploy-api:
+  api:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -947,7 +947,7 @@ fn a_workflow_that_shows_no_evidence_still_reports_something() {
         .jobs(
             110,
             &[
-                StubJob::deploy(910, "deploy-api"),
+                StubJob::deploy(910, "api"),
                 StubJob::deploy(911, "tiny").with_steps(vec![("only", "success")]),
             ],
         );
