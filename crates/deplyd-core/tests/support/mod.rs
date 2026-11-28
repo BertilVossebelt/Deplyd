@@ -85,8 +85,33 @@ impl Sandbox {
         self.head()
     }
 
+    /// Starts a branch from where HEAD is and switches to it.
+    pub fn branch(&self, name: &str) {
+        self.git(&["switch", "-q", "-c", name]);
+    }
+
+    pub fn switch(&self, name: &str) {
+        self.git(&["switch", "-q", name]);
+    }
+
+    /// Merges a branch the way github.com merges a pull request with a merge commit.
+    pub fn merge_pull_request(&self, number: u32, branch: &str, title: &str, when: &str) -> String {
+        let subject = format!("Merge pull request #{number} from acme/{branch}");
+        self.git_at(
+            &[
+                "merge", "-q", "--no-ff", "-m", &subject, "-m", title, branch,
+            ],
+            when,
+        );
+        self.head()
+    }
+
     pub fn head(&self) -> String {
         self.run_git(&["rev-parse", "HEAD"]).trim().to_string()
+    }
+
+    pub fn head_of(&self, revision: &str) -> String {
+        self.run_git(&["rev-parse", revision]).trim().to_string()
     }
 
     pub fn short(&self, sha: &str) -> String {
