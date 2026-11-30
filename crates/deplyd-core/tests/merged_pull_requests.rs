@@ -287,6 +287,34 @@ fn github_names_the_pull_request_of_a_merge_whose_subject_does_not() {
 }
 
 #[test]
+fn grouping_reads_only_as_far_back_as_the_page_needs() {
+    let sandbox = Sandbox::new("merged-pr-page");
+    history(&sandbox);
+    let repo = Repo::discover(&sandbox.path()).expect("repo");
+    let targets = [target(&sandbox.head())];
+    let sync_branches = vec!["production".to_string()];
+
+    let mut report = deplyd_core::report::status(&repo, &targets, None, 1, 1, 200).expect("status");
+    report.group_merged_pull_requests(
+        &repo,
+        &targets,
+        &sync_branches,
+        &github(),
+        &mut Cache::disabled(),
+    );
+
+    // The second row is the same as when everything is grouped.
+    let direct = sandbox.short(&sandbox.head_of("main~1^1"));
+    assert_eq!(
+        ids(&report),
+        [(direct.as_str(), "direct"), ("PR #7", "Add the widget")]
+    );
+    assert_eq!(report.page.len(), 1);
+    assert_eq!(report.page[0].id, "PR #7");
+    assert!(report.partial);
+}
+
+#[test]
 fn an_unnamed_merge_github_cannot_answer_for_keeps_its_rows() {
     let sandbox = Sandbox::new("unnamed-pr-offline");
     unnamed_history(&sandbox);
