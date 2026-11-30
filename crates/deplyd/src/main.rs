@@ -466,11 +466,17 @@ fn main() -> ExitCode {
                 output.note("  fetching: so the pending list is current...");
             }
 
+            // JSON lists every change, not a page, so it groups them all.
+            let take = if options.json {
+                usize::MAX
+            } else {
+                options.take as usize
+            };
             let mut report = match deplyd_core::report::status(
                 &repo,
                 &targets.targets,
                 context.author.as_deref(),
-                options.take as usize,
+                take,
                 options.skip as usize,
                 depth,
             ) {

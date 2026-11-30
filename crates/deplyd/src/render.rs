@@ -514,11 +514,8 @@ pub fn status(
 
     // A capped read stopped where it was told to, so the count is a floor. The
     // plus sign is the difference between "355" and "at least 355".
-    let total = format!(
-        "{}{}",
-        report.live.len(),
-        if report.capped { "+" } else { "" }
-    );
+    let floor = report.capped || report.partial;
+    let total = format!("{}{}", report.live.len(), if floor { "+" } else { "" });
 
     if report.live.is_empty() {
         println!("{ACCENT}{heading}{ACCENT:#}  {DIM}none{DIM:#}");
@@ -585,11 +582,13 @@ pub fn status(
         }
     }
 
-    if last < report.live.len() {
+    if report.partial && last == report.live.len() {
+        println!("  {DIM}more older  {}  --skip {last}{DIM:#}", mark.dot);
+    } else if last < report.live.len() {
         println!(
             "  {DIM}{}{} older  {}  --skip {last}{DIM:#}",
             report.live.len() - last,
-            if report.capped { "+" } else { "" },
+            if floor { "+" } else { "" },
             mark.dot
         );
     }

@@ -411,12 +411,20 @@ Per option and setting:
 | one workflow, several environments | per environment: 1 deployments list + up to 20 statuses, to sort the runs                    | none                                                        |
 | `deployments`                      | per environment: 1 deployments list + 1 status per deployment, up to 20. A watcher skips finished ones | none                                              |
 | `syncBranches`                     | 1 per pull request listed that is not merged                                                 | 1 per merged pull request listed                            |
-| `groupMergedCommits`               | none                                                                                         | 1 per merge whose subject names no pull request. With `syncBranches`, also 1 per pull request whose branch is unknown |
+| `groupMergedCommits`               | none                                                                                         | 1 per merge whose subject names no pull request, back to the oldest change on the page. With `syncBranches`, also 1 per pull request whose branch is unknown |
 | `verify`                           | 1 GET per address, to your server, not GitHub                                                | none                                                        |
 | `--every`                          | decides how often a watch looks, default 60s                                                 | none                                                        |
 | `-J, --json` on `status`           | fewer requests: the pending lists are left out                                               | none                                                        |
-| `-A`, `--anyone`, `-D`             | none of their own. More commits listed means more for `syncBranches` and `groupMergedCommits` | none of their own                                          |
+| `-A`, `--anyone`, `-D`             | none of their own. More commits listed means more for `syncBranches`, and a page further back in time means more for `groupMergedCommits` | none of their own |
 | `-T`, `-S`                         | none                                                                                         | none                                                        |
+
+A merge made outside a pull request names none in its subject, like "Merge branch
+'production' into feature". So `groupMergedCommits` asks GitHub about each one,
+because such a merge can still be the one that merged a pull request. Developers who
+merge the main branch into their own branch make many of these. A first `status` then
+asks about each merge since the oldest change on the page. Few changes a week means
+a page that reaches far back, and more merges to ask about. `--skip` reads further
+back, and `--json` asks about all of them because it lists every change.
 
 More targets can cost more: the runs are read until every target is found. A repo
 with no deploy workflows finds its environments in 1 deployments list + 1 status per

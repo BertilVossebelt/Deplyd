@@ -206,6 +206,9 @@ pub struct Status {
     /// A target filled its depth, so there is probably older history unread and
     /// the total below is a floor, not a count.
     pub capped: bool,
+    /// Grouping stopped once the page was full, so `live` ends early and its
+    /// length is a floor too.
+    pub partial: bool,
     pub live: Vec<Entry>,
     pub page: Vec<Entry>,
     pub reverted: Vec<String>,
@@ -227,7 +230,7 @@ impl Status {
     }
 
     /// Turns the commits of each pull request merged with a merge commit into one
-    /// row for that pull request, then pages what is left.
+    /// row for that pull request, as far back as the page needs, then pages it.
     pub fn group_merged_pull_requests(
         &mut self,
         repo: &Repo,
@@ -237,24 +240,43 @@ impl Status {
         cache: &mut Cache,
     ) {
         // Nothing listed is nothing to group, and no limit would walk every merge.
-        let Some(since) = oldest(&self.live) else {
+        if self.live.is_empty() {
             return;
-        };
-        let mut merged = Vec::new();
-        for target in targets {
-            merged.extend(merged_pull_requests(
-                repo,
-                &target.sha,
-                since,
-                github,
-                cache,
-            ));
         }
-        find_missing_branches(&mut merged, sync_branches, github, cache);
-        cache.save();
+        let all = std::mem::take(&mut self.live);
+        let wanted = self.skip.saturating_add(self.take);
+        let mut window = wanted.clamp(1, all.len());
 
-        let live = std::mem::take(&mut self.live);
-        self.live = group_by_pull_request(live, merged, sync_branches);
+        loop {
+            // Newest first, so the last row in the window is its oldest.
+            let since = all[window - 1].when;
+            let mut merged = Vec::new();
+            for target in targets {
+                merged.extend(merged_pull_requests(
+                    repo,
+                    &target.sha,
+                    since,
+                    github,
+                    cache,
+                ));
+            }
+            find_missing_branches(&mut merged, sync_branches, github, cache);
+            cache.save();
+
+            // A merge comes after its commits, so every row from `since` on found
+            // its merge. Older rows may still belong to a merge not read.
+            let grouped: Vec<Entry> = group_by_pull_request(all.clone(), merged, sync_branches)
+                .into_iter()
+                .filter(|entry| entry.when >= since)
+                .collect();
+            let whole = window == all.len();
+            if whole || grouped.len() >= wanted {
+                self.partial = !whole;
+                self.live = grouped;
+                break;
+            }
+            window = window.saturating_mul(2).min(all.len());
+        }
         self.repage();
     }
 
@@ -692,6 +714,7 @@ pub fn status(
     Ok(Status {
         author: author.map(str::to_string),
         capped,
+        partial: false,
         live,
         page,
         reverted,
