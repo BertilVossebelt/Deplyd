@@ -1062,6 +1062,92 @@ fn a_job_handing_off_to_another_workflow_keeps_the_benefit_of_the_doubt() {
     );
 }
 
+/// Five runs, newest first: the first four deploy WEB and skip API, the fifth
+/// deploys API. `skip_api` false gives four runs that deploy both instead.
+fn web_runs_then_api(world: &World, skip_api: bool) -> targets::TargetSet {
+    let deployed = world.sandbox.head();
+    let created = [
+        "2026-01-09T00:00:00Z",
+        "2026-01-08T00:00:00Z",
+        "2026-01-07T00:00:00Z",
+        "2026-01-06T00:00:00Z",
+        "2026-01-05T00:00:00Z",
+    ];
+    let runs: Vec<StubRun> = (0..5)
+        .map(|index| StubRun::success(150 + index as u64, created[index], &deployed))
+        .collect();
+
+    let mut stub = StubGitHub::new().runs("deploy-production.yml", &runs);
+    for index in 0..4u64 {
+        let api = StubJob::deploy(961 + index * 2, "deploy-api");
+        let api = if skip_api {
+            api.concluded("skipped").with_steps(Vec::new())
+        } else {
+            api
+        };
+        stub = stub.jobs(
+            150 + index,
+            &[StubJob::deploy(960 + index * 2, "deploy-web"), api],
+        );
+    }
+    stub = stub.jobs(154, &[StubJob::deploy(990, "deploy-api")]);
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    build_targets(&context, &world.repo, &github, &runs)
+}
+
+#[test]
+fn a_target_skipped_in_the_newest_runs_is_found_further_back() {
+    let world = World::new("skipped-further-back", MIXED_WORKFLOW);
+    let set = web_runs_then_api(&world, true);
+
+    let mut labels: Vec<&str> = set.targets.iter().map(|t| t.label.as_str()).collect();
+    labels.sort_unstable();
+    assert_eq!(labels, vec!["API", "WEB"]);
+    assert_eq!(
+        set.targets[1].run_id, 154,
+        "API last deployed in the fifth run"
+    );
+    assert!(set.missing.is_empty());
+}
+
+#[test]
+fn a_target_skipped_in_every_run_is_named_as_missing() {
+    let world = World::new("skipped-everywhere", MIXED_WORKFLOW);
+    let deployed = world.sandbox.head();
+    let api = StubJob::deploy(971, "deploy-api")
+        .concluded("skipped")
+        .with_steps(Vec::new());
+
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(170, "2026-01-02T00:00:00Z", &deployed)],
+        )
+        .jobs(170, &[StubJob::deploy(970, "deploy-web"), api]);
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+
+    assert_eq!(set.missing, vec!["API".to_string()]);
+}
+
+#[test]
+fn the_walk_still_stops_when_no_target_is_missing() {
+    let world = World::new("nothing-missing", MIXED_WORKFLOW);
+    let set = web_runs_then_api(&world, false);
+
+    assert!(set.stopped_early);
+    assert_eq!(
+        set.runs_examined, 4,
+        "one run with both, then three with nothing new"
+    );
+}
+
 #[test]
 fn a_target_reports_when_it_deployed_not_when_the_code_was_written() {
     // The commit could be weeks old and shipped this morning. Deplyd is asked

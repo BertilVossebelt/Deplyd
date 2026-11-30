@@ -361,6 +361,14 @@ fn main() -> ExitCode {
             output.note(line)
         });
         cache.save();
+        if !targets.missing.is_empty() {
+            let message = format!(
+                "  left out {}: not deployed in the last {} successful run(s)",
+                targets.missing.join(", "),
+                targets.runs_examined
+            );
+            output.note(&message);
+        }
 
         let Some(wait) = github.rate_limited() else {
             break (runs, targets, looked_at);

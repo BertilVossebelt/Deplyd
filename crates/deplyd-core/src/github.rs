@@ -131,6 +131,10 @@ impl Job {
         self.conclusion.as_deref() == Some("success")
     }
 
+    pub fn was_skipped(&self) -> bool {
+        self.conclusion.as_deref() == Some("skipped")
+    }
+
     pub fn skipped_steps(&self) -> Vec<String> {
         self.steps
             .iter()
