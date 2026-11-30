@@ -375,60 +375,27 @@ Without `environment` or `target` an entry applies to all of them. The first mat
 A job's name becomes its label, so `deploy-api` reports as `API`. Environments are
 optional: a repo with one `deploy.yml` and none at all works.
 
-## What it costs
+## Rate limits
 
 GitHub usually allows a token 5,000 API requests per hour. `deplyd quota` shows what is left.
-Some answers never change, so deplyd keeps them on disk, up to 2,000 per repository.
-Those are paid once.
 
-Per command, in GitHub requests. W is the number of deploy workflows the environment
-reads. R is the number of runs read: at most 15 per workflow, until every target is
-found and three more runs show nothing new.
+A `status` costs 1 run list per deploy workflow and 1 jobs list per run it reads. It
+reads runs until every target is found, at most 15 per workflow. Answers that never
+change, like a job's log or a merged pull request, are kept on disk and paid once.
 
-| Command                 | Every time                                                                     | Once                                                    |
-|-------------------------|--------------------------------------------------------------------------------|---------------------------------------------------------|
-| `status`                | W run lists, R jobs lists, a `git fetch`                                       | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
-| `status pr`             | W run lists, R jobs lists, 1 for the pull request, a `git fetch` only if the commit is missing | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
-| `status commit`         | W run lists, R jobs lists, a `git fetch` only if the commit is missing         | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
-| `status run`            | W run lists, R jobs lists from that run back, a `git fetch`                    | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
-| `watch`, `watch commit` | per look: W run lists, R jobs lists, a `git fetch`                             | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
-| `watch pr`              | per look: W run lists, R jobs lists, 1 for the pull request, a `git fetch`     | 1 log per deploy job, if its workflow deploys an input ref or calls another workflow |
-| `list runs`             | W run lists                                                                    | none                                                    |
-| `quota`                 | 2                                                                              | none                                                    |
-| `update`                | 1                                                                              | none                                                    |
-| anything else           | none                                                                           | none                                                    |
+A `watch` pays the same for its first look. After that it asks GitHub whether each
+answer changed since the last look, and GitHub does not count a "not changed" answer.
+So a quiet look costs only a `git fetch`. A look during a deploy pays 1 request per
+answer that changed.
 
-Jobs lists come in batches of 8, so R is rounded up to a multiple of 8. `status`,
-`status pr`, `status commit` and the first look of a `watch` also read the jobs list
-of each cancelled run newer than a target. `status pr` and `status commit` read more
-runs for a target where the change is not deployed, to see if it was rolled back.
+Some settings ask for more on each `status` and on the first look of a `watch`:
 
-Per option and setting:
-
-| Option or setting                  | Every time                                                                                   | Once                                                        |
-|------------------------------------|----------------------------------------------------------------------------------------------|-------------------------------------------------------------|
-| `-E`                               | decides which workflows are read, so W                                                       | none                                                        |
-| one workflow, several environments | per environment: 1 deployments list + up to 20 statuses, to sort the runs                    | none                                                        |
-| `deployments`                      | per environment: 1 deployments list + 1 status per deployment, up to 20. A watcher skips finished ones | none                                              |
-| `syncBranches`                     | 1 per pull request listed that is not merged                                                 | 1 per merged pull request listed                            |
-| `groupMergedCommits`               | none                                                                                         | 1 per merge whose subject names no pull request, back to the oldest change on the page. With `syncBranches`, also 1 per pull request whose branch is unknown |
-| `verify`                           | 1 GET per address, to your server, not GitHub                                                | none                                                        |
-| `--every`                          | decides how often a watch looks, default 60s                                                 | none                                                        |
-| `-J, --json` on `status`           | fewer requests: the pending lists are left out                                               | none                                                        |
-| `-A`, `--anyone`, `-D`             | none of their own. More commits listed means more for `syncBranches`, and a page further back in time means more for `groupMergedCommits` | none of their own |
-| `-T`, `-S`                         | none                                                                                         | none                                                        |
-
-A merge made outside a pull request names none in its subject, like "Merge branch
-'production' into feature". So `groupMergedCommits` asks GitHub about each one,
-because such a merge can still be the one that merged a pull request. Developers who
-merge the main branch into their own branch make many of these. A first `status` then
-asks about each merge since the oldest change on the page. Few changes a week means
-a page that reaches far back, and more merges to ask about. `--skip` reads further
-back, and `--json` asks about all of them because it lists every change.
-
-More targets can cost more: the runs are read until every target is found. A repo
-with no deploy workflows finds its environments in 1 deployments list + 1 status per
-environment, on every command.
+- `syncBranches`: 1 per pull request listed that is not merged.
+- `groupMergedCommits`: 1 per merge whose subject names no pull request, like "Merge
+  branch 'production' into feature", once. Developers who merge the main branch into
+  their own branch make many of these.
+- `deployments`: per environment, 1 deployments list and 1 status per deployment, up to 20.
+- `verify`: 1 GET per address, to your server, not GitHub.
 
 ## Read-only
 
