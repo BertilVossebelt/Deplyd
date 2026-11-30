@@ -149,6 +149,8 @@ pub struct TargetSet {
     pub runs_examined: usize,
     pub runs_available: usize,
     pub stopped_early: bool,
+    /// Targets seen skipped and not found deployed in any run read, so left out.
+    pub missing: Vec<String>,
 }
 
 impl TargetSet {
@@ -360,6 +362,8 @@ pub fn build(
     let mut barren = 0usize;
     let mut examined = 0usize;
     let mut stopped_early = false;
+    // Targets seen skipped and not yet found deployed. The walk goes on for them.
+    let mut missing: Vec<String> = Vec::new();
 
     // Independent, so they go together - but only for runs the walk will reach:
     // forty successful runs, and it stops after five.
@@ -378,7 +382,7 @@ pub fn build(
         if index >= prefetched {
             prefetched = prefetch_wave(github, &successful, prefetched);
         }
-        if !targets.is_empty() && barren >= BARREN_RUNS_BEFORE_STOPPING {
+        if !targets.is_empty() && missing.is_empty() && barren >= BARREN_RUNS_BEFORE_STOPPING {
             stopped_early = true;
             note(&format!(
                 "  stopped after {examined} of {} successful run(s): the last {BARREN_RUNS_BEFORE_STOPPING} revealed no new target",
@@ -395,6 +399,13 @@ pub fn build(
             }
         } else {
             for job in github.jobs(run.id) {
+                let label = target_label(&job.name);
+                if job.was_skipped()
+                    && reject_job(context, run, &job).is_ok()
+                    && !missing.contains(&label)
+                {
+                    missing.push(label);
+                }
                 match target_from_job(context, repo, github, run, &job, &targets, cache) {
                     Ok(Some(target)) => targets.push(target),
                     Ok(None) => {}
@@ -404,6 +415,7 @@ pub fn build(
                 }
             }
         }
+        missing.retain(|label| targets.iter().all(|target| target.label != *label));
 
         if targets.len() == before {
             barren += 1;
@@ -418,6 +430,7 @@ pub fn build(
         runs_examined: examined,
         runs_available: successful.len(),
         stopped_early,
+        missing,
     }
 }
 
@@ -448,11 +461,12 @@ fn plan_log_fetches(
 ) -> Vec<u64> {
     let mut wanted = Vec::new();
     let mut labels: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
     let mut barren = 0usize;
     let mut prefetched = crate::github::MAX_IN_FLIGHT.min(successful.len());
 
     for (index, run) in successful.iter().enumerate() {
-        if !labels.is_empty() && barren >= BARREN_RUNS_BEFORE_STOPPING {
+        if !labels.is_empty() && missing.is_empty() && barren >= BARREN_RUNS_BEFORE_STOPPING {
             break;
         }
         // Past the wave already in hand, so ask for the next one rather than letting
@@ -475,11 +489,17 @@ fn plan_log_fetches(
         };
 
         for job in jobs {
+            let label = target_label(&job.name);
+            if job.was_skipped()
+                && reject_job(context, run, &job).is_ok()
+                && !missing.contains(&label)
+            {
+                missing.push(label.clone());
+            }
             if !job.succeeded() || reject_job(context, run, &job).is_err() {
                 continue;
             }
 
-            let label = target_label(&job.name);
             if labels.contains(&label) {
                 continue;
             }
@@ -491,6 +511,7 @@ fn plan_log_fetches(
                 wanted.push(job.id);
             }
         }
+        missing.retain(|label| !labels.contains(label));
 
         if labels.len() == before {
             barren += 1;
@@ -541,7 +562,8 @@ fn reject_job(context: &Context, run: &Run, job: &Job) -> Result<(), JobSkipped>
         return Err((job.name.clone(), "nothing in it ships".into()));
     }
 
-    if job.steps.len() < 3 {
+    // A skipped job ran no steps, so its steps say nothing about it.
+    if !job.was_skipped() && job.steps.len() < 3 {
         return Err((job.name.clone(), "fewer than three steps".into()));
     }
     Ok(())
