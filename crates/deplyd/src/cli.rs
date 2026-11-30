@@ -48,7 +48,7 @@ pub struct Cli {
 #[derive(Debug, Args, Clone, Default)]
 pub struct RepoOption {
     /// Repo to inspect, default: the current directory
-    #[arg(long = "repo-path", global = true, value_name = "PATH")]
+    #[arg(short = 'R', long = "repo-path", global = true, value_name = "PATH")]
     pub repo_path: Option<String>,
 }
 
@@ -67,7 +67,7 @@ pub struct FilterOptions {
     pub author: Option<String>,
 
     /// Every author, not just yours
-    #[arg(long = "anyone", global = true, conflicts_with = "author")]
+    #[arg(short = 'N', long = "anyone", global = true, conflicts_with = "author")]
     pub anyone: bool,
 }
 
@@ -81,6 +81,16 @@ pub struct ReportOptions {
     #[arg(short = 'D', long = "depth", global = true, value_name = "N")]
     pub depth: Option<u32>,
 
+    /// How many runs of each deploy workflow to read, default 15
+    #[arg(
+        short = 'L',
+        long = "look-back",
+        global = true,
+        value_parser = clap::value_parser!(u32).range(1..=100),
+        value_name = "RUNS"
+    )]
+    pub look_back: Option<u32>,
+
     /// Machine-readable output
     #[arg(short = 'J', long = "json", global = true)]
     pub json: bool,
@@ -89,26 +99,19 @@ pub struct ReportOptions {
 /// How much of a listing to show. A watch reports every change, so only status pages.
 #[derive(Debug, Args, Clone)]
 pub struct PageOptions {
-    /// How many changes to list
+    /// How many changes to list, default 10
     #[arg(
         short = 'T',
         long = "take",
         global = true,
-        default_value_t = DEFAULT_TAKE,
         value_parser = clap::value_parser!(u32).range(1..=1000),
         value_name = "N"
     )]
-    pub take: u32,
+    pub take: Option<u32>,
 
     /// Skip this many, for paging
-    #[arg(
-        short = 'S',
-        long = "skip",
-        global = true,
-        default_value_t = 0,
-        value_name = "N"
-    )]
-    pub skip: u32,
+    #[arg(short = 'S', long = "skip", global = true, value_name = "N")]
+    pub skip: Option<u32>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -201,9 +204,9 @@ pub enum Command {
         action: HookAction,
     },
 
-    /// Keep a default author, environment, repo, depth or every
+    /// Keep a default author, environment, repo, depth, take, skip or every
     Remember {
-        /// author, environment, repo, depth or every
+        /// author, environment, repo, depth, take, skip or every
         what: Option<String>,
         /// The value to remember, or reset to forget it
         value: Option<String>,
@@ -383,33 +386,18 @@ pub enum ConfigAction {
 
 /// Every option, gathered from whichever verb carried it. A verb that does not
 /// offer one gets its default, which is what not being asked for means anyway.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Options {
     pub environment: Option<String>,
     pub author: Option<String>,
     pub anyone: bool,
     pub depth: Option<u32>,
-    pub take: u32,
-    pub skip: u32,
+    pub look_back: Option<u32>,
+    pub take: Option<u32>,
+    pub skip: Option<u32>,
     pub repo_path: Option<String>,
     pub json: bool,
     pub force: bool,
-}
-
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            environment: None,
-            author: None,
-            anyone: false,
-            depth: None,
-            take: DEFAULT_TAKE,
-            skip: 0,
-            repo_path: None,
-            json: false,
-            force: false,
-        }
-    }
 }
 
 impl Options {
@@ -426,6 +414,7 @@ impl Options {
     fn from_report(report: &ReportOptions) -> Self {
         Self {
             depth: report.depth,
+            look_back: report.look_back,
             json: report.json,
             ..Self::from_filters(&report.filters)
         }
@@ -594,16 +583,21 @@ pub fn args_for_watcher(given: &[String], repo_root: &str) -> Vec<String> {
 /// Replaces whatever repo path was given with the repo's root, which is absolute:
 /// a relative one would be read against a directory the copy does not start in.
 fn pin_repo_path(args: &[String], repo_root: &str) -> Vec<String> {
-    let mut pinned = without_option(args, "--repo-path");
+    let without_long = without_option(args, "--repo-path");
+    let mut pinned = without_option(&without_long, "-R");
     pinned.push("--repo-path".into());
     pinned.push(repo_root.into());
     pinned
 }
 
 /// The arguments without one option and its value, in either spelling:
-/// `--name value` or `--name=value`.
+/// `--name value` or `--name=value`, and `-Nvalue` for a short one.
 fn without_option(args: &[String], name: &str) -> Vec<String> {
-    let joined = format!("{name}=");
+    let joined = if name.starts_with("--") {
+        format!("{name}=")
+    } else {
+        name.to_string()
+    };
     let mut kept = Vec::new();
     let mut skip_next = false;
     for arg in args {
@@ -693,14 +687,14 @@ mod tests {
             .expect("documented shape");
         let options = parsed.command.options();
         assert_eq!(options.environment.as_deref(), Some("prod"));
-        assert_eq!(options.take, 3);
+        assert_eq!(options.take, Some(3));
         assert!(options.json);
         assert!(!options.force);
 
         // A verb that never offers an option still reports its default.
         let listing = Cli::try_parse_from(["deplyd", "list", "authors"]).expect("list authors");
         let options = listing.command.options();
-        assert_eq!(options.take, DEFAULT_TAKE);
+        assert_eq!(options.take, None);
         assert!(!options.json);
     }
 
@@ -815,6 +809,21 @@ mod tests {
         );
         assert!(kept.iter().any(|arg| arg == "/repo"), "{kept:?}");
         assert!(!kept.iter().any(|arg| arg == "/elsewhere"), "{kept:?}");
+    }
+
+    #[test]
+    fn a_short_repo_path_is_pinned_once() {
+        for given in [
+            vec!["watch", "-R", "../app", "--at-login"],
+            vec!["watch", "-R../app", "--at-login"],
+        ] {
+            let given: Vec<String> = given.iter().map(|s| s.to_string()).collect();
+            let kept = args_for_startup(&given, "/repo");
+
+            assert!(!kept.iter().any(|arg| arg.starts_with("-R")), "{kept:?}");
+            assert!(!kept.iter().any(|arg| arg.contains("../app")), "{kept:?}");
+            assert!(kept.iter().any(|arg| arg == "/repo"), "{kept:?}");
+        }
     }
 
     #[test]

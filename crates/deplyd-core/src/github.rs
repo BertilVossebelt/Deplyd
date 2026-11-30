@@ -9,9 +9,12 @@ use serde::de::DeserializeOwned;
 
 use crate::gateway::http::{HttpError, Route, Transport};
 
-/// How far back to look. Said in the output when it bites, since silence reads
-/// as "no such target".
-pub const RUNS_PER_WORKFLOW: u32 = 15;
+/// How many runs of each workflow to read, unless `lookBack` or `--look-back`
+/// says otherwise. Said in the output when it bites, since silence reads as "no
+/// such target".
+pub const DEFAULT_LOOK_BACK: u32 = 15;
+/// The most runs GitHub gives in one answer.
+pub const MOST_LOOK_BACK: u32 = 100;
 /// How many deployments to walk when matching runs to an environment.
 pub const DEPLOYMENTS_PER_ENVIRONMENT: u32 = 20;
 /// How many requests may be in flight. Modest on purpose: secondary rate limits
@@ -99,6 +102,7 @@ impl Run {
 pub struct WorkflowRequest {
     pub index: usize,
     pub file: String,
+    pub look_back: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -363,10 +367,14 @@ impl GitHub {
     }
 
     /// Recent runs of one workflow.
-    pub fn runs_for_workflow(&self, workflow_file: &str) -> Result<Vec<Run>, HttpError> {
+    pub fn runs_for_workflow(
+        &self,
+        workflow_file: &str,
+        look_back: u32,
+    ) -> Result<Vec<Run>, HttpError> {
         let body = self.get(&Route::WorkflowRuns {
             workflow_file: workflow_file.to_string(),
-            limit: RUNS_PER_WORKFLOW,
+            limit: look_back,
         })?;
         let parsed: RunsResponse = serde_json::from_str(&body)
             .map_err(|error| HttpError::Transport(format!("unreadable runs: {error}")))?;
@@ -375,8 +383,8 @@ impl GitHub {
 
     /// Empty when the request failed, and the failure remembered: callers want a
     /// list to get on with, a watcher wants to know this was not an answer.
-    fn runs_or_none(&self, workflow_file: &str) -> Vec<Run> {
-        match self.runs_for_workflow(workflow_file) {
+    fn runs_or_none(&self, workflow_file: &str, look_back: u32) -> Vec<Run> {
+        match self.runs_for_workflow(workflow_file, look_back) {
             Ok(found) => found,
             Err(_) => {
                 self.note_missed_read();
@@ -395,7 +403,10 @@ impl GitHub {
                 let handles: Vec<_> = chunk
                     .iter()
                     .map(|request| {
-                        scope.spawn(move || (request.index, self.runs_or_none(&request.file)))
+                        scope.spawn(move || {
+                            let found = self.runs_or_none(&request.file, request.look_back);
+                            (request.index, found)
+                        })
                     })
                     .collect();
 

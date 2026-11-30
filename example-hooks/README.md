@@ -98,5 +98,5 @@ deplyd watch --at-boot --anyone -E staging
 ```
 
 It runs under the user account that set it up, and uses the variables and
-hooks of that account. The main [README](../README.md#at-boot-on-a-server) has
+hooks of that account. [Watching](../docs/watching.md#at-boot) has
 the details.

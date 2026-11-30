@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use regex::{Regex, RegexBuilder};
 
 use crate::detect::{DEFAULT_IGNORE_JOBS, WorkflowFacts, facts_from_str, segments};
+use crate::github::{DEFAULT_LOOK_BACK, MOST_LOOK_BACK};
 use crate::settings::{Override, OverrideLocation, Settings, VersionCheck, override_location};
 use crate::yaml::YamlError;
 
@@ -119,6 +120,8 @@ pub struct Context {
     pub narrowed_by_name: bool,
     /// GitHub Deployment environments that deploy outside Actions, read as runs.
     pub deployment_environments: Vec<String>,
+    /// How many runs of each deploy workflow to read.
+    pub look_back: u32,
 }
 
 impl Context {
@@ -267,6 +270,12 @@ impl Context {
             .map(|o| o.target_jobs.clone())
             .unwrap_or_default();
 
+        let look_back = overrides
+            .as_ref()
+            .and_then(|o| o.look_back)
+            .unwrap_or(DEFAULT_LOOK_BACK)
+            .clamp(1, MOST_LOOK_BACK);
+
         let mut context = Self {
             repo_root: repo_root.to_path_buf(),
             author,
@@ -284,6 +293,7 @@ impl Context {
             environment: String::new(),
             narrowed_by_name: false,
             deployment_environments,
+            look_back,
         };
 
         context.environments = context.detect_environments();

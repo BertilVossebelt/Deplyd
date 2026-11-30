@@ -57,6 +57,7 @@ pub fn draft(context: &Context) -> Override {
         group_merged_commits: context.group_merged_commits(),
         verify: context.version_checks().to_vec(),
         deployments: context.deployment_environments.clone(),
+        look_back: Some(context.look_back),
     }
 }
 
@@ -134,6 +135,9 @@ pub fn run(context: &Context, repo: &Repo, force: bool) {
     );
     println!(
         "{DIM}  groupMergedCommits  true shows a merge-committed pull request as one row{DIM:#}"
+    );
+    println!(
+        "{DIM}  lookBack      runs read per deploy workflow, raise it for a missing target{DIM:#}"
     );
     println!();
 

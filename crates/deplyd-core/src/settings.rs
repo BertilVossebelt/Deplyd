@@ -39,6 +39,10 @@ pub struct Settings {
     pub watch_every: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub depth: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub take: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skip: Option<u32>,
     /// Scripts to kick when a watcher sees something happen, in the order they
     /// were added. What they do is the user's business.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -126,6 +130,10 @@ pub struct Override {
     /// "Production – opg-shop". Their deployments count as deploys too.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub deployments: Vec<String>,
+    /// How many runs of each deploy workflow to read, for a target that deploys
+    /// less often than the default reaches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub look_back: Option<u32>,
 }
 
 /// One endpoint to ask. Without `environment` or `target` it applies to all of them.
