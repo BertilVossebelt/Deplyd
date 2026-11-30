@@ -1,7 +1,7 @@
-//! The README's claims, checked against the binary.
+//! The claims of the README and the docs, checked against the binary.
 //!
 //! Documentation drifts silently. These are the claims that would mislead someone
-//! following the README, so they are asserted rather than trusted.
+//! following the docs, so they are asserted rather than trusted.
 
 mod support;
 
@@ -9,13 +9,26 @@ use std::path::Path;
 
 use support::Sandbox;
 
-fn readme() -> String {
+fn workspace_file(relative: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
         .expect("workspace root")
-        .join("README.md");
-    std::fs::read_to_string(path).expect("README should be readable")
+        .join(relative);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| panic!("{} should be readable", path.display()))
+}
+
+fn readme_and_docs() -> String {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs");
+    let mut text = workspace_file("README.md");
+    for entry in std::fs::read_dir(docs).expect("docs should be readable") {
+        let path = entry.expect("docs entry").path();
+        if path.extension().is_some_and(|extension| extension == "md") {
+            text.push_str(&std::fs::read_to_string(path).expect("doc should be readable"));
+        }
+    }
+    text
 }
 
 /// The verbs the binary offers, in the order `--help` prints them. Asked of the
@@ -82,7 +95,7 @@ fn commands_the_readme_lists(text: &str) -> Vec<(String, Option<String>)> {
 
 #[test]
 fn every_command_the_readme_lists_exists() {
-    let text = readme();
+    let text = workspace_file("docs/commands.md");
     let listed = verbs_the_binary_offers();
     let claimed = commands_the_readme_lists(&text);
 
@@ -136,7 +149,7 @@ fn every_command_the_readme_lists_exists() {
 fn every_command_the_binary_offers_is_in_the_readme() {
     // The other direction: a verb added without a line about it is a verb nobody
     // will find.
-    let text = readme();
+    let text = workspace_file("docs/commands.md");
     let listed = verbs_the_binary_offers();
     let claimed = commands_the_readme_lists(&text);
 
@@ -150,7 +163,7 @@ fn every_command_the_binary_offers_is_in_the_readme() {
 
 #[test]
 fn the_readme_does_not_still_use_the_old_vocabulary() {
-    let text = readme();
+    let text = readme_and_docs();
     for stale in ["PUBLISHED", "NOT LIVE", "LIVE in", "-Json", "-RepoPath"] {
         assert!(
             !text.contains(stale),
@@ -163,7 +176,7 @@ fn the_readme_does_not_still_use_the_old_vocabulary() {
 fn the_documented_exit_codes_are_the_ones_used() {
     use deplyd_core::verdict::{Status, exit_code};
 
-    // The table in "In a script".
+    // The table in docs/scripting.md.
     assert_eq!(exit_code(Status::Verified, false), 0);
     assert_eq!(exit_code(Status::Deplyd, false), 1);
     assert_eq!(exit_code(Status::NotDeplyd, false), 3);
@@ -173,7 +186,7 @@ fn the_documented_exit_codes_are_the_ones_used() {
     assert_eq!(exit_code(Status::NotFound, false), 6);
     assert_eq!(exit_code(Status::Deplyd, true), 7);
 
-    let text = readme();
+    let text = workspace_file("docs/scripting.md");
     for code in ['0', '2', '3', '4', '5', '6', '7', '1'] {
         assert!(
             text.contains(&format!("| `{code}`")),
@@ -184,7 +197,7 @@ fn the_documented_exit_codes_are_the_ones_used() {
 
 #[test]
 fn the_check_output_in_the_readme_matches_what_it_prints() {
-    let text = readme();
+    let text = workspace_file("docs/read-only.md");
     for name in deplyd_core::gateway::selfcheck::run() {
         assert!(
             text.contains(name.name),

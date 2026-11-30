@@ -252,6 +252,42 @@ fn a_literal_name_still_matches_as_a_substring() {
     assert_eq!(found.len(), 1);
 }
 
+/// How many runs a repo with `settings` as its `.deplyd.json` reads per workflow.
+fn look_back_with(label: &str, settings: Option<&str>) -> u32 {
+    let sandbox = support::Sandbox::new(label);
+    sandbox.workflow("deploy.yml", PLAIN_WORKFLOW_FOR_OVERRIDE);
+    sandbox.commit("services/api/a.txt", "one", "first");
+    if let Some(settings) = settings {
+        std::fs::write(sandbox.path().join(".deplyd.json"), settings).expect("write");
+    }
+
+    let repo = deplyd_core::repo::Repo::discover(&sandbox.path()).expect("repo");
+    let context = deplyd_core::context::Context::build(
+        repo.root(),
+        Some("Ada".into()),
+        deplyd_core::settings::Settings::default(),
+    )
+    .expect("a context");
+    context.look_back
+}
+
+#[test]
+fn look_back_comes_from_the_settings_file_within_what_github_gives() {
+    assert_eq!(look_back_with("look-back-default", None), 15);
+    assert_eq!(
+        look_back_with("look-back-set", Some(r#"{ "lookBack": 40 }"#)),
+        40
+    );
+    assert_eq!(
+        look_back_with("look-back-too-far", Some(r#"{ "lookBack": 500 }"#)),
+        100
+    );
+    assert_eq!(
+        look_back_with("look-back-zero", Some(r#"{ "lookBack": 0 }"#)),
+        1
+    );
+}
+
 #[test]
 fn a_settings_file_that_will_not_parse_stops_rather_than_being_ignored() {
     let sandbox = support::Sandbox::new("broken-override");

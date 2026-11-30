@@ -188,11 +188,16 @@ fn main() -> ExitCode {
         .or(settings.depth)
         .map(|value| value as usize)
         .unwrap_or(deplyd_core::report::DEFAULT_DEPTH);
+    let take = options.take.or(settings.take).unwrap_or(cli::DEFAULT_TAKE);
+    let skip = options.skip.or(settings.skip).unwrap_or(0);
 
     let mut context = match Context::build(repo.root(), author.clone(), settings.clone()) {
         Ok(context) => context,
         Err(error) => build_from_deployments(&repo, author, settings, error),
     };
+    if let Some(look_back) = options.look_back {
+        context.look_back = look_back;
+    }
 
     if matches!(
         command,
@@ -368,6 +373,13 @@ fn main() -> ExitCode {
                 targets.runs_examined
             );
             output.note(&message);
+            if context.look_back < deplyd_core::github::MOST_LOOK_BACK {
+                let further = (context.look_back * 2).min(deplyd_core::github::MOST_LOOK_BACK);
+                let hint = format!(
+                    "  use --look-back {further} to look further back, or set lookBack in .deplyd.json"
+                );
+                output.note(&hint);
+            }
         }
 
         let Some(wait) = github.rate_limited() else {
@@ -478,14 +490,14 @@ fn main() -> ExitCode {
             let take = if options.json {
                 usize::MAX
             } else {
-                options.take as usize
+                take as usize
             };
             let mut report = match deplyd_core::report::status(
                 &repo,
                 &targets.targets,
                 context.author.as_deref(),
                 take,
-                options.skip as usize,
+                skip as usize,
                 depth,
             ) {
                 Ok(report) => report,
@@ -555,8 +567,8 @@ fn main() -> ExitCode {
                 let pending = render::Pending {
                     lists,
                     page: render::Page {
-                        take: options.take as usize,
-                        skip: options.skip as usize,
+                        take: take as usize,
+                        skip: skip as usize,
                     },
                 };
                 render::target_summary(&context, &targets, &repo, &web, Some(&pending));
@@ -964,13 +976,15 @@ fn report_run(
         );
         let reach = format!(
             "deplyd reads the last {} runs of each deploy workflow.",
-            deplyd_core::github::RUNS_PER_WORKFLOW
+            context.look_back
         );
         render::stop(
             &message,
             &[
                 reach,
                 "If it deployed another environment, name it with -E.".into(),
+                "If it is older, read further back with --look-back or lookBack in .deplyd.json."
+                    .into(),
             ],
         );
     };
@@ -1577,6 +1591,7 @@ fn collect_runs(
         .map(|(index, fact)| deplyd_core::github::WorkflowRequest {
             index,
             file: fact.file.clone(),
+            look_back: context.look_back,
         })
         .collect();
 
@@ -1686,10 +1701,11 @@ fn stop_for_no_targets(context: &Context, targets: &TargetSet, runs: usize) -> !
     let mut hints = vec![
         format!(
             "Looked at the newest {} runs of each workflow, stopping after {} in a row revealed no new target.",
-            deplyd_core::github::RUNS_PER_WORKFLOW,
+            context.look_back,
             targets::BARREN_RUNS_BEFORE_STOPPING
         ),
         "A target deployed less recently than that will not be found.".into(),
+        "--look-back or lookBack in .deplyd.json reads further back.".into(),
     ];
 
     if !targets.ignored_jobs.is_empty() {
@@ -1777,6 +1793,7 @@ fn remember(settings: &mut Settings, what: Option<&str>, value: Option<&str>) {
         "deplyd remember repo <path>".to_string(),
         "deplyd remember every 5m".to_string(),
         "deplyd remember depth 500".to_string(),
+        "deplyd remember take 20".to_string(),
         "deplyd remember author reset".to_string(),
     ];
 
@@ -1796,6 +1813,8 @@ fn remember(settings: &mut Settings, what: Option<&str>, value: Option<&str>) {
         "environment" if reset => settings.environment = None,
         "every" if reset => settings.watch_every = None,
         "depth" if reset => settings.depth = None,
+        "take" if reset => settings.take = None,
+        "skip" if reset => settings.skip = None,
         "repo" if reset => settings.repo_path = None,
         "author" => settings.author = Some(value.to_string()),
         "environment" => settings.environment = Some(value.to_string()),
@@ -1822,6 +1841,20 @@ fn remember(settings: &mut Settings, what: Option<&str>, value: Option<&str>) {
             _ => render::stop(
                 &format!("A depth is a whole number of commits, not '{value}'."),
                 &["deplyd remember depth 500".into()],
+            ),
+        },
+        "take" => match value.trim().parse::<u32>() {
+            Ok(take) if (1..=1000).contains(&take) => settings.take = Some(take),
+            _ => render::stop(
+                &format!("Take is a whole number from 1 to 1000, not '{value}'."),
+                &["deplyd remember take 20".into()],
+            ),
+        },
+        "skip" => match value.trim().parse::<u32>() {
+            Ok(skip) => settings.skip = Some(skip),
+            _ => render::stop(
+                &format!("Skip is a whole number of changes, not '{value}'."),
+                &["deplyd remember skip 10".into()],
             ),
         },
         "repo" => {
@@ -1862,6 +1895,12 @@ fn remember(settings: &mut Settings, what: Option<&str>, value: Option<&str>) {
             }
             if let Some(depth) = settings.depth {
                 println!("  depth = {depth}");
+            }
+            if let Some(take) = settings.take {
+                println!("  take = {take}");
+            }
+            if let Some(skip) = settings.skip {
+                println!("  skip = {skip}");
             }
         }
         Err(error) => render::stop(&format!("Could not save settings: {error}"), &[]),

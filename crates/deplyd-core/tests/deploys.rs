@@ -6,7 +6,7 @@
 mod support;
 
 use deplyd_core::context::Context;
-use deplyd_core::github::{GitHub, WorkflowRequest};
+use deplyd_core::github::{DEFAULT_LOOK_BACK, GitHub, WorkflowRequest};
 use deplyd_core::repo::Repo;
 use deplyd_core::report::{Entry, hide_sync_pull_requests};
 use deplyd_core::settings::Settings;
@@ -63,7 +63,9 @@ fn build_targets(
 }
 
 fn runs_for(github: &GitHub, file: &str, needs_log: bool) -> Vec<deplyd_core::github::Run> {
-    let mut runs = github.runs_for_workflow(file).expect("runs");
+    let mut runs = github
+        .runs_for_workflow(file, DEFAULT_LOOK_BACK)
+        .expect("runs");
     for run in &mut runs {
         run.workflow_file = file.to_string();
         run.workflow_token = "deployproduction".into();
@@ -91,10 +93,12 @@ fn a_listing_that_was_refused_is_not_an_empty_repository() {
         WorkflowRequest {
             index: 0,
             file: "deploy-production.yml".into(),
+            look_back: DEFAULT_LOOK_BACK,
         },
         WorkflowRequest {
             index: 1,
             file: "deploy-staging.yml".into(),
+            look_back: DEFAULT_LOOK_BACK,
         },
     ]);
 
@@ -128,6 +132,7 @@ fn a_listing_that_answered_is_not_a_missed_read() {
     github.runs_for_workflows(&[WorkflowRequest {
         index: 0,
         file: "deploy-production.yml".into(),
+        look_back: DEFAULT_LOOK_BACK,
     }]);
 
     assert!(!github.missed_a_read());

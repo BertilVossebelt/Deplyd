@@ -1047,6 +1047,10 @@ pub fn config(context: &Context) {
         "ignored jobs",
         term::clean(&context.ignore_jobs.join(", "))
     );
+    println!(
+        "  {:<ROW$} {} runs per workflow",
+        "look back", context.look_back
+    );
     if !context.target_jobs.is_empty() {
         println!(
             "  {:<ROW$} {}",
