@@ -33,3 +33,5 @@ The rest of its output lists where it writes. That is only on your own machine:
 - `.deplyd.json` in the repo, but only when you put it there yourself.
 - one file in this machine's startup folder, or a scheduled task, but only when
   you ask for it with `--at-login` or `--at-boot`.
+
+[< README](../README.md)

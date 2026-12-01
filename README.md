@@ -4,10 +4,13 @@ _Is my pull request deployed?_
 
 GitHub's deployments page shows one row per deploy run with one commit title.
 It never shows which commits went out, so answering this by hand means opening runs,
-reading logs, and comparing SHAs.
+reading logs, and comparing SHAs. Even then, a cherry-pick, a revert or a newer deploy
+that failed is easy to miss.
 
-Deplyd does that for you. It names the commit each environment was last deployed
-from and tells you which of your changes are in it. It works for any repo that
+Deplyd does all of that for you. It names the commit each environment was last
+deployed from and tells you which of your changes are in it, also when they were
+squashed, cherry-picked, rebased or reverted. It warns when a newer deploy failed or is
+still running, and can ask your server which commit it runs. It works for any repo that
 deploys through GitHub Actions or GitHub Deployments, which is where services like
 Vercel and Netlify record their deploys.
 
@@ -59,7 +62,8 @@ See [Commands](docs/commands.md) for the full list.
 - [Watching](docs/watching.md): in the background, at login and at boot
 - [Hooks](docs/hooks.md): kick your own scripts on each event
 - [Scripting](docs/scripting.md): exit codes and JSON output
-- [Output](docs/output.md): the terms the report uses
+- [Output](docs/output.md): how to read a report, and the terms it uses
+- [Verdicts](docs/verdicts.md): how Deplyd decides what is deployed
 - [Configuration](docs/configuration.md): the two settings files, correcting the detection, GitHub Deployments
 - [API usage](docs/api-usage.md): GitHub requests per command
 - [Read-only](docs/read-only.md): the guards, and where Deplyd writes

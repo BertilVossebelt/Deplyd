@@ -64,3 +64,5 @@ the same way.
 
 When the GitHub API rate limit runs out, a watcher waits for it to reset.
 `deplyd quota` shows what is left.
+
+[< README](../README.md)

@@ -53,3 +53,5 @@ Each entry in `changes` has `label`, `author`, `id`, `title`, `commit`, `url` an
 `commit`, `environment`, `status`, `uncertain` and `targets`, one per target with its
 own `status`. `status` is one of `verified`, `deplyd`, `not-deplyd`, `reverted`,
 `not-merged`, `not-found`, `not-covered` or `commit-missing-locally`.
+
+[< README](../README.md)
