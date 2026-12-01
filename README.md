@@ -63,6 +63,7 @@ See [Commands](docs/commands.md) for the full list.
 - [Hooks](docs/hooks.md): kick your own scripts on each event
 - [Scripting](docs/scripting.md): exit codes and JSON output
 - [Output](docs/output.md): the terms the report uses
+- [Verdicts](docs/verdicts.md): how Deplyd decides what is deployed
 - [Configuration](docs/configuration.md): the two settings files, correcting the detection, GitHub Deployments
 - [API usage](docs/api-usage.md): GitHub requests per command
 - [Read-only](docs/read-only.md): the guards, and where Deplyd writes

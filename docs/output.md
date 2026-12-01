@@ -71,7 +71,7 @@ contain it, so the command exits `3`.
 | `UNCERTAIN` | a newer deploy did not complete, the commit could not be read reliably, or the server runs another commit |
 | `because`   | what made it uncertain: the run that failed, or the reading that did not hold |
 | `server`    | the commit the version endpoint named, or why it could not be asked           |
-| `skipped`   | steps the run skipped. Changes to those are not live                          |
+| `skipped`   | steps the run skipped, as a warning. It does not change the target's state    |
 
 ### Per change
 
