@@ -35,3 +35,5 @@ including the Slack app.
 
 A hook times out after 30 seconds. One that fails is reported and the
 watch carries on. Running watchers pick up hooks you add or remove later.
+
+[< README](../README.md)

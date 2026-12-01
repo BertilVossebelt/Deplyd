@@ -66,3 +66,5 @@ short list that applies to it.
 | `-R, --repo-path <path>`  | the repo to open                                                | the cwd                | anything that opens a repo         |
 | `-F, --force`             | rewrite a file that exists                                      |                        | `config init`                      |
 | `-h, --help`              | show help; on `status` and `watch` also the report's terms    |                        | anything                           |
+
+[< README](../README.md)

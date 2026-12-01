@@ -153,3 +153,5 @@ A target's scope is the paths it covers. It comes from the first of these that i
 4. the workflow's `paths:` trigger filter, when the workflow has only one job
 
 Without a scope, a target covers everything. Corrected by `scopes`.
+
+[< README](../README.md)

@@ -62,3 +62,5 @@ curl -fsSL https://raw.githubusercontent.com/BertilVossebelt/Deplyd/main/install
 and `$env:DEPLYD_PURGE = 1` do the same with a plain `irm … | iex`.
 
 `deplyd uninstall` prints the right command for this machine.
+
+[< README](../README.md)

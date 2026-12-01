@@ -90,3 +90,5 @@ exposes the commit it runs, set `verify` and a match becomes `VERIFIED`.
 
 `DEPLYD` means the commit shipped. A later commit rewriting the same lines is listed
 underneath rather than judged.
+
+[< README](../README.md)
