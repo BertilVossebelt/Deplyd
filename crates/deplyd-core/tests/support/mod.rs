@@ -85,6 +85,18 @@ impl Sandbox {
         self.head()
     }
 
+    /// Copies a commit onto HEAD. `record` adds the "(cherry picked from commit
+    /// ...)" line, as `-x` does.
+    pub fn cherry_pick(&self, sha: &str, record: bool) -> String {
+        let mut args = vec!["cherry-pick"];
+        if record {
+            args.push("-x");
+        }
+        args.push(sha);
+        self.git(&args);
+        self.head()
+    }
+
     /// Starts a branch from where HEAD is and switches to it.
     pub fn branch(&self, name: &str) {
         self.git(&["switch", "-q", "-c", name]);

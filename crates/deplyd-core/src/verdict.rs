@@ -336,8 +336,8 @@ pub fn commit_report(
     report.change = Change::Commit { sha: sha.clone() };
     report.commit = sha.clone();
     report.title = repo.subject(&sha).unwrap_or_default();
-    report.files = repo.commit_files(&sha);
-    judge_targets(&mut report, repo, targets);
+    let files = repo.commit_files(&sha);
+    judge_targets(&mut report, repo, targets, files);
     report
 }
 
@@ -384,21 +384,32 @@ pub fn pull_request_report(
         return report;
     }
 
-    report.files = repo.commit_files(&report.commit);
-    judge_targets(&mut report, repo, targets);
+    let files = repo.commit_files(&report.commit);
+    judge_targets(&mut report, repo, targets, files);
     report
 }
 
 /// Fills in the verdict of every target covering the change, and the overall
-/// status they add up to.
-fn judge_targets(report: &mut PullRequestReport, repo: &Repo, targets: &TargetSet) {
+/// status they add up to. Without the change's files every target is judged, as
+/// none can be ruled out.
+fn judge_targets(
+    report: &mut PullRequestReport,
+    repo: &Repo,
+    targets: &TargetSet,
+    files: Option<Vec<String>>,
+) {
+    let files_known = files.is_some();
+    report.files = files.unwrap_or_default();
+
     for target in &targets.targets {
-        if !target.covers(&report.files) {
+        if files_known && !target.covers(&report.files) {
             continue;
         }
-        report
-            .targets
-            .push(target_verdict(repo, target, &report.commit, &report.files));
+        let misses = repo.missed_reads();
+        let mut entry = target_verdict(repo, target, &report.commit, &report.files);
+        // A git read that failed leaves the verdict a guess.
+        entry.uncertain |= !files_known || repo.missed_reads() > misses;
+        report.targets.push(entry);
     }
 
     if report.targets.is_empty() {
@@ -451,15 +462,28 @@ fn target_verdict(
 
     if !repo.is_ancestor(commit, &target.sha) {
         // A cherry-pick or rebase carries the same change under a different sha.
-        if let Some(copy) = history::find_copy(repo, commit, &target.sha) {
-            entry.status = TargetStatus::DeplydAsCopy;
-            entry.verified = target.verified();
-            entry.copy = Some(CopyReport {
-                commit: copy.sha,
-                how: copy.how.to_string(),
-                subject: copy.subject,
-            });
+        let Some(copy) = history::find_copy(repo, commit, &target.sha) else {
+            return entry;
+        };
+        // A copy found only by its patch has no sha to look for reverts of.
+        let reverts = if copy.sha.is_empty() {
+            Vec::new()
+        } else {
+            history::find_revert(repo, &copy.sha, &target.sha)
+        };
+        entry.copy = Some(CopyReport {
+            commit: copy.sha,
+            how: copy.how.to_string(),
+            subject: copy.subject,
+        });
+
+        if !reverts.is_empty() {
+            entry.status = TargetStatus::Reverted;
+            entry.reverts = reverts.into_iter().map(CommitReport::from).collect();
+            return entry;
         }
+        entry.status = TargetStatus::DeplydAsCopy;
+        entry.verified = target.verified();
         return entry;
     }
 

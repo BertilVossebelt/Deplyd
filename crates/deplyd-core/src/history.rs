@@ -24,9 +24,18 @@ fn parse_lines(output: &crate::repo::Output) -> Vec<CommitLine> {
         .collect()
 }
 
+/// Commits between the two that undo it and are still in effect at `deployed`.
+pub fn find_revert(repo: &Repo, commit: &str, deployed: &str) -> Vec<CommitLine> {
+    // A revert that was itself reverted put the change back.
+    find_direct_reverts(repo, commit, deployed)
+        .into_iter()
+        .filter(|revert| find_revert(repo, &revert.sha, deployed).is_empty())
+        .collect()
+}
+
 /// Commits between the two that undo it. Both git and GitHub write "This reverts
 /// commit <sha>."; a hand-written one may only say so in the subject.
-pub fn find_revert(repo: &Repo, commit: &str, deployed: &str) -> Vec<CommitLine> {
+fn find_direct_reverts(repo: &Repo, commit: &str, deployed: &str) -> Vec<CommitLine> {
     let range = format!("{commit}..{deployed}");
     let needle = format!("This reverts commit {commit}");
 
@@ -164,7 +173,13 @@ pub fn find_copy(repo: &Repo, commit: &str, deployed: &str) -> Option<Copy> {
 
     // git cherry compares by patch id, so a copy with a different sha still matches.
     // A leading "-" means the deployed commit already contains an equivalent change.
-    let marks = repo.run(Verb::Cherry, &[deployed, commit]).ok()?;
+    let marks = match repo.run(Verb::Cherry, &[deployed, commit]) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return None;
+        }
+    };
     let equivalent = marks.lines().into_iter().any(|line| {
         let mut parts = line.split_whitespace();
         parts.next() == Some("-") && parts.next().is_some_and(|sha| sha == commit)
@@ -186,11 +201,14 @@ pub fn find_copy(repo: &Repo, commit: &str, deployed: &str) -> Option<Copy> {
                 &format!("--grep={subject}"),
             ],
         )
-        && let Some(found) = parse_lines(&output).first()
+        // Exact, because a revert of the copy quotes the subject too.
+        && let Some(found) = parse_lines(&output)
+            .into_iter()
+            .find(|line| line.subject == subject)
     {
         return Some(Copy {
-            sha: found.sha.clone(),
-            subject: found.subject.clone(),
+            sha: found.sha,
+            subject: found.subject,
             how: "identical change",
         });
     }
@@ -202,33 +220,58 @@ pub fn find_copy(repo: &Repo, commit: &str, deployed: &str) -> Option<Copy> {
     })
 }
 
-/// Every commit reverted before `deployed`. One pass collects them all, because every
-/// revert names what it undid.
+/// Every commit reverted before `deployed` and not put back by a revert of the
+/// revert. One pass collects them all, because every revert names what it undid.
 pub fn reverted_commits(repo: &Repo, deployed: &str) -> Vec<String> {
-    let Ok(output) = repo.run(
+    let output = match repo.run(
         Verb::Log,
         &[
             deployed,
             "--max-count=500",
-            "--format=%b",
+            "--format=%x1e%H%n%b",
             "--fixed-strings",
             "--grep=This reverts commit",
         ],
-    ) else {
-        return Vec::new();
+    ) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return Vec::new();
+        }
     };
 
-    let mut found = Vec::new();
-    for line in output.stdout.lines() {
-        let Some((_, tail)) = line.split_once("This reverts commit ") else {
+    // Each revert, paired with the commit it undid.
+    let mut undone: Vec<(String, String)> = Vec::new();
+    for record in output.stdout.split('\x1e') {
+        let Some((revert, body)) = record.split_once('\n') else {
             continue;
         };
-        let sha: String = tail.chars().take_while(char::is_ascii_hexdigit).collect();
-        if sha.len() >= 7 && !found.contains(&sha) {
-            found.push(sha);
+        for sha in body.lines().filter_map(reverted_sha) {
+            undone.push((revert.trim().to_string(), sha));
+        }
+    }
+
+    let mut found = Vec::new();
+    for (revert, sha) in &undone {
+        if is_in_effect(revert, &undone) && !found.contains(sha) {
+            found.push(sha.clone());
         }
     }
     found
+}
+
+/// The sha a "This reverts commit <sha>." line names.
+fn reverted_sha(line: &str) -> Option<String> {
+    let (_, tail) = line.split_once("This reverts commit ")?;
+    let sha: String = tail.chars().take_while(char::is_ascii_hexdigit).collect();
+    (sha.len() >= 7).then_some(sha)
+}
+
+/// Whether a revert still holds, because no revert in effect undid it.
+fn is_in_effect(revert: &str, undone: &[(String, String)]) -> bool {
+    !undone
+        .iter()
+        .any(|(other, sha)| revert.starts_with(sha.as_str()) && is_in_effect(other, undone))
 }
 
 /// Whether a short sha names one of the reverted commits.

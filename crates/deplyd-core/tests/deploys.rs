@@ -617,6 +617,96 @@ fn a_change_that_shipped_and_was_undone_is_reverted_not_live() {
 }
 
 #[test]
+fn a_revert_that_was_itself_reverted_leaves_the_change_live() {
+    let world = World::new("reverted-twice", PLAIN_WORKFLOW);
+    let change = world
+        .sandbox
+        .commit("services/api/thing.txt", "new", "feat: a thing (#601)");
+    let revert = world.sandbox.revert(&change);
+    world.sandbox.revert(&revert);
+    let deployed = world.sandbox.head();
+
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(303, "2026-01-05T00:00:00Z", &deployed)],
+        )
+        .jobs(303, &[StubJob::deploy(953, "deploy-api")])
+        .pull_request(601, &merged_pr(601, "feat: a thing", &change));
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+
+    let report = verdict::pull_request_report(&context, &world.repo, &github, &set, 601);
+    assert_eq!(
+        report.status,
+        Status::Deplyd,
+        "the second revert put it back"
+    );
+    assert!(report.targets[0].reverts.is_empty());
+
+    let reverted = deplyd_core::history::reverted_commits(&world.repo, &deployed);
+    assert_eq!(reverted, vec![revert], "only the revert is still undone");
+}
+
+#[test]
+fn a_deployed_commit_git_cannot_read_makes_the_verdict_uncertain() {
+    let world = World::new("deployed-unreadable", PLAIN_WORKFLOW);
+    let change = world
+        .sandbox
+        .commit("services/api/thing.txt", "new", "feat: a thing (#602)");
+    let deployed = world.sandbox.head();
+
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(304, "2026-01-05T00:00:00Z", &deployed)],
+        )
+        .jobs(304, &[StubJob::deploy(954, "deploy-api")])
+        .pull_request(602, &merged_pr(602, "feat: a thing", &change));
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let mut set = build_targets(&context, &world.repo, &github, &runs);
+    // A sha git does not have makes every read of the deploy fail.
+    set.targets[0].sha = "0".repeat(40);
+
+    let report = verdict::pull_request_report(&context, &world.repo, &github, &set, 602);
+    assert_eq!(report.status, Status::NotDeplyd);
+    assert!(
+        report.targets[0].uncertain,
+        "git failing is not 'not deployed'"
+    );
+}
+
+#[test]
+fn git_failing_to_answer_is_told_apart_from_no() {
+    let world = World::new("ancestor-failed", PLAIN_WORKFLOW);
+    let first = world.sandbox.head();
+    let later = world.sandbox.commit("README.md", "one", "Update README");
+    let unknown = "0".repeat(40);
+
+    assert!(!world.repo.is_ancestor(&later, &first));
+    assert!(!world.repo.missed_a_read(), "a real no");
+
+    assert!(!world.repo.is_ancestor(&later, &unknown));
+    assert!(world.repo.missed_a_read(), "git failing");
+
+    assert_eq!(world.repo.commit_files(&unknown), None);
+    assert!(
+        world.repo.missed_a_read(),
+        "no files read is not 'no files'"
+    );
+
+    let empty = world.sandbox.empty_commit("chore: nothing");
+    assert_eq!(world.repo.commit_files(&empty), Some(Vec::new()));
+    assert!(!world.repo.missed_a_read());
+}
+
+#[test]
 fn an_open_pull_request_is_not_merged() {
     let world = World::new("open", PLAIN_WORKFLOW);
     let deployed = world.sandbox.head();
@@ -1441,4 +1531,162 @@ fn a_git_log_that_failed_is_a_missed_read_not_an_empty_history() {
     let found = deplyd_core::report::records(&world.repo, &["HEAD"], &[], "API", None);
     assert_eq!(found.expect("records").len(), 1);
     assert!(!world.repo.missed_a_read());
+}
+
+// ---------------------------------------------------------------------------------
+// A change that reached the deploy as a copy
+// ---------------------------------------------------------------------------------
+
+/// A world with a change on `feature` and a `release` branch beside it, both from
+/// the first commit, on `release`.
+fn copy_world(label: &str) -> (World, String) {
+    let world = World::new(label, PLAIN_WORKFLOW);
+    world.sandbox.branch("release");
+    world.sandbox.branch("feature");
+    let change = world
+        .sandbox
+        .commit("services/api/thing.txt", "new", "feat: a thing");
+    world.sandbox.switch("release");
+    // Else a copy made in the same second has the same parent and the same sha.
+    world
+        .sandbox
+        .commit("README.md", "release", "chore: start the release");
+    (world, change)
+}
+
+/// The verdict on `change` with production deployed from `deployed`.
+fn verdict_at(world: &World, change: &str, deployed: &str) -> verdict::PullRequestReport {
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(310, "2026-01-05T00:00:00Z", deployed)],
+        )
+        .jobs(310, &[StubJob::deploy(960, "deploy-api")]);
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+    verdict::commit_report(&context, &world.repo, &set, change)
+}
+
+#[test]
+fn a_recorded_cherry_pick_is_deployd_as_a_copy() {
+    let (world, change) = copy_world("copy-recorded");
+    let copy = world.sandbox.cherry_pick(&change, true);
+
+    let report = verdict_at(&world, &change, &copy);
+    assert_eq!(report.status, Status::Deplyd);
+    assert_eq!(report.targets[0].status, TargetStatus::DeplydAsCopy);
+    let found = report.targets[0].copy.as_ref().expect("the copy is named");
+    assert_eq!(found.how, "recorded cherry-pick");
+    assert_eq!(found.commit, world.sandbox.short(&copy));
+}
+
+#[test]
+fn a_cherry_pick_without_its_trailer_is_found_by_its_patch() {
+    let (world, change) = copy_world("copy-unrecorded");
+    let copy = world.sandbox.cherry_pick(&change, false);
+
+    let report = verdict_at(&world, &change, &copy);
+    assert_eq!(report.targets[0].status, TargetStatus::DeplydAsCopy);
+    let found = report.targets[0].copy.as_ref().expect("the copy is named");
+    assert_eq!(found.how, "identical change");
+    assert_eq!(found.commit, world.sandbox.short(&copy));
+}
+
+#[test]
+fn a_copy_under_another_subject_is_found_but_not_named() {
+    let (world, change) = copy_world("copy-renamed");
+    let copy = world.sandbox.commit(
+        "services/api/thing.txt",
+        "new",
+        "chore: bring the thing over",
+    );
+
+    let report = verdict_at(&world, &change, &copy);
+    assert_eq!(report.targets[0].status, TargetStatus::DeplydAsCopy);
+    let found = report.targets[0].copy.as_ref().expect("a copy");
+    assert!(found.commit.is_empty(), "no commit carries its subject");
+}
+
+#[test]
+fn a_copy_that_was_reverted_is_reverted() {
+    let (world, change) = copy_world("copy-reverted");
+    let copy = world.sandbox.cherry_pick(&change, true);
+    let revert = world.sandbox.revert(&copy);
+
+    let report = verdict_at(&world, &change, &revert);
+    assert_eq!(report.status, Status::Reverted);
+    let entry = &report.targets[0];
+    assert_eq!(entry.status, TargetStatus::Reverted);
+    let found = entry.copy.as_ref().expect("the copy is named");
+    assert_eq!(found.commit, world.sandbox.short(&copy));
+    assert_eq!(entry.reverts.len(), 1);
+    assert_eq!(entry.reverts[0].commit, world.sandbox.short(&revert));
+}
+
+#[test]
+fn an_unrecorded_copy_that_was_reverted_is_not_named_by_its_revert() {
+    let (world, change) = copy_world("copy-unrecorded-reverted");
+    let copy = world.sandbox.cherry_pick(&change, false);
+    let revert = world.sandbox.revert(&copy);
+
+    let report = verdict_at(&world, &change, &revert);
+    let entry = &report.targets[0];
+    assert_eq!(entry.status, TargetStatus::Reverted);
+    let found = entry.copy.as_ref().expect("the copy is named");
+    assert_eq!(found.commit, world.sandbox.short(&copy), "not the revert");
+    assert_eq!(entry.reverts.len(), 1);
+    assert_eq!(entry.reverts[0].commit, world.sandbox.short(&revert));
+}
+
+#[test]
+fn a_change_picked_again_after_its_copy_was_reverted_is_live() {
+    let (world, change) = copy_world("copy-picked-twice");
+    let first = world.sandbox.cherry_pick(&change, true);
+    world.sandbox.revert(&first);
+    let second = world.sandbox.cherry_pick(&change, true);
+
+    let report = verdict_at(&world, &change, &second);
+    assert_eq!(report.targets[0].status, TargetStatus::DeplydAsCopy);
+    let found = report.targets[0].copy.as_ref().expect("the copy is named");
+    assert_eq!(
+        found.commit,
+        world.sandbox.short(&second),
+        "the newest copy"
+    );
+}
+
+#[test]
+fn a_copy_changed_while_resolving_a_conflict_is_not_deployd() {
+    let (world, change) = copy_world("copy-resolved");
+    // The same file and subject, other contents: what a resolved conflict leaves.
+    let copy = world
+        .sandbox
+        .commit("services/api/thing.txt", "resolved", "feat: a thing");
+
+    let report = verdict_at(&world, &change, &copy);
+    assert_eq!(report.status, Status::NotDeplyd);
+    assert!(report.targets[0].copy.is_none());
+}
+
+#[test]
+fn a_reverted_copy_under_another_subject_stays_deployd_without_doubt() {
+    let (world, change) = copy_world("copy-renamed-reverted");
+    let copy = world.sandbox.commit(
+        "services/api/thing.txt",
+        "new",
+        "chore: bring the thing over",
+    );
+    let revert = world.sandbox.revert(&copy);
+
+    // git cherry still sees the patch, and there is no commit to find reverts of.
+    let report = verdict_at(&world, &change, &revert);
+    let entry = &report.targets[0];
+    assert_eq!(entry.status, TargetStatus::DeplydAsCopy);
+    assert!(!entry.uncertain, "rare enough for a warning, not a doubt");
+    assert!(entry.reverts.is_empty());
+    let found = entry.copy.as_ref().expect("a copy");
+    assert!(found.commit.is_empty());
 }

@@ -805,8 +805,13 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
         }
         TargetStatus::DeplydAsCopy => {
             let Some(copy) = &entry.copy else { return };
+            let caveat = if entry.uncertain {
+                format!("{WARN}  {} see UNCERTAIN above{WARN:#}", mark.warn)
+            } else {
+                String::new()
+            };
             println!(
-                "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked} {DIM}as a copy{DIM:#}",
+                "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked} {DIM}as a copy{DIM:#}{caveat}",
                 label,
                 mark.ok,
                 deployed_word(entry)
@@ -824,6 +829,16 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
                 term::fit(&detail, used),
                 gap = verdict + 2
             );
+            // Rare enough to warn about rather than call uncertain.
+            if copy.commit.is_empty() {
+                println!(
+                    "  {:<width$}  {:<gap$} {WARN}{} no commit to look for reverts of{WARN:#}",
+                    "",
+                    "",
+                    mark.warn,
+                    gap = verdict + 2
+                );
+            }
         }
         TargetStatus::Reverted => {
             println!(
