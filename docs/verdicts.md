@@ -17,6 +17,9 @@ read too.
 - The commit is compared with GitHub's deployment record for that run. When they
   differ, the branch may have moved during the deploy.
 - Reading stops when every target is found and three more runs add no new target.
+  Older runs cannot change a target that is already found, only add a new one. After
+  three runs without one, another is unlikely, and each run read costs rate limit and
+  time. The output says when it stopped early.
 
 ## Target state
 
