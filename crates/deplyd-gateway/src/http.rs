@@ -3,6 +3,7 @@
 //! Callers pass a [`Route`], not a URL, and nothing here takes a method. The
 //! variants are every request deplyd makes.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
 use std::time::Duration;
@@ -14,6 +15,10 @@ const MOST_FROM_GITHUB: u64 = 64 * 1024 * 1024;
 
 /// How long to wait before the one retry of a request that failed in passing.
 const RETRY_AFTER: Duration = Duration::from_secs(1);
+
+/// How many answers to keep for asking again. Past this they are all let go,
+/// and the next asks cost what they did before.
+const MOST_REMEMBERED: usize = 500;
 
 /// Every GitHub request deplyd makes. All of them GET.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +216,15 @@ pub struct ReadOnlyHttp {
     /// The last thing GitHub said about the allowance, so asking costs nothing
     /// beyond the request being made anyway.
     stated: std::sync::Mutex<Option<Allowance>>,
+    /// Per URL, the last ETag and body. Asking with the ETag gets a 304 when
+    /// nothing changed, and a 304 does not count against the allowance.
+    remembered: std::sync::Mutex<HashMap<String, Remembered>>,
+}
+
+#[derive(Clone)]
+struct Remembered {
+    etag: String,
+    body: String,
 }
 
 impl Transport for ReadOnlyHttp {
@@ -243,6 +257,7 @@ impl ReadOnlyHttp {
             token,
             api_base,
             stated: std::sync::Mutex::new(None),
+            remembered: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -254,7 +269,12 @@ impl ReadOnlyHttp {
             route.path(owner, repo)
         );
 
-        let mut response = self.send(&url);
+        // A log is read once and can be large, so it is never kept.
+        let remembers = !matches!(route, Route::JobLog { .. });
+        let kept = remembers.then(|| self.remembered(&url)).flatten();
+        let etag = kept.as_ref().map(|answer| answer.etag.as_str());
+
+        let mut response = self.send(&url, etag);
         // One retry for what a moment can fix: a dropped connection or a gateway error.
         let passing = match &response {
             Err(_) => true,
@@ -262,7 +282,7 @@ impl ReadOnlyHttp {
         };
         if passing {
             std::thread::sleep(RETRY_AFTER);
-            response = self.send(&url);
+            response = self.send(&url, etag);
         }
         let response = response?;
 
@@ -273,6 +293,11 @@ impl ReadOnlyHttp {
         }
 
         let status = response.status();
+        if status == reqwest::StatusCode::NOT_MODIFIED
+            && let Some(kept) = kept
+        {
+            return Ok(kept.body);
+        }
         if !status.is_success() {
             // Both rate limits arrive as 403 or 429; a 403 for permissions
             // carries neither header and is reported as itself.
@@ -290,18 +315,51 @@ impl ReadOnlyHttp {
             });
         }
 
-        read_body(response, MOST_FROM_GITHUB).map_err(HttpError::Transport)
+        let new_etag = response
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let body = read_body(response, MOST_FROM_GITHUB).map_err(HttpError::Transport)?;
+        if remembers && let Some(new_etag) = new_etag {
+            self.remember(url, new_etag, body.clone());
+        }
+        Ok(body)
     }
 
-    fn send(&self, url: &str) -> Result<reqwest::blocking::Response, HttpError> {
-        self.client
+    fn send(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+    ) -> Result<reqwest::blocking::Response, HttpError> {
+        let mut request = self
+            .client
             // The only verb this module names; no code path here takes one.
             .get(url)
             .bearer_auth(&self.token)
             .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(etag) = etag {
+            request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+        }
+        request
             .send()
             .map_err(|e| HttpError::Transport(e.to_string()))
+    }
+
+    fn remembered(&self, url: &str) -> Option<Remembered> {
+        let remembered = self.remembered.lock().ok()?;
+        remembered.get(url).cloned()
+    }
+
+    fn remember(&self, url: String, etag: String, body: String) {
+        let Ok(mut remembered) = self.remembered.lock() else {
+            return;
+        };
+        if remembered.len() >= MOST_REMEMBERED && !remembered.contains_key(&url) {
+            remembered.clear();
+        }
+        remembered.insert(url, Remembered { etag, body });
     }
 }
 
@@ -518,6 +576,101 @@ mod tests {
     fn a_success_is_the_body() {
         let answer = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
         assert_eq!(get_from(answer).expect("an answer"), "{}");
+    }
+
+    /// Answers like GitHub does: 304 when the request names the current ETag,
+    /// else 200 with the body. `bodies` gives the body per request, in order.
+    /// Returns the base URL and the `If-None-Match` each request carried.
+    fn answering_with_etags(
+        bodies: &'static [&'static str],
+    ) -> (
+        String,
+        std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    ) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("an address");
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for (body, mut stream) in bodies.iter().zip(listener.incoming().flatten()) {
+                let mut reader = BufReader::new(stream.try_clone().expect("a stream"));
+                let mut line = String::new();
+                let mut if_none_match = None;
+                while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(value) = lower.strip_prefix("if-none-match:") {
+                        if_none_match = Some(value.trim().to_string());
+                    }
+                    line.clear();
+                }
+                let etag = format!("\"{body}\"");
+                let answer = if if_none_match.as_deref() == Some(etag.as_str()) {
+                    "HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        .to_string()
+                } else {
+                    format!(
+                        "HTTP/1.1 200 OK\r\nETag: {etag}\r\nContent-Length: {}\r\n\
+                         Connection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                };
+                seen.lock().expect("a lock").push(if_none_match);
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        (format!("http://{address}"), asked)
+    }
+
+    #[test]
+    fn an_unchanged_answer_is_asked_with_its_etag_and_kept() {
+        let (base, asked) = answering_with_etags(&["first", "first"]);
+        let http = ReadOnlyHttp::new("token".into(), base).expect("a client");
+        let route = Route::LatestRelease;
+
+        assert_eq!(
+            http.get(&route, "owner", "repo").expect("an answer"),
+            "first"
+        );
+        assert_eq!(
+            http.get(&route, "owner", "repo").expect("an answer"),
+            "first"
+        );
+        let asked = asked.lock().expect("a lock").clone();
+        assert_eq!(asked, vec![None, Some("\"first\"".to_string())]);
+    }
+
+    #[test]
+    fn a_changed_answer_replaces_the_kept_one() {
+        let (base, asked) = answering_with_etags(&["first", "second", "second"]);
+        let http = ReadOnlyHttp::new("token".into(), base).expect("a client");
+        let route = Route::LatestRelease;
+
+        assert_eq!(
+            http.get(&route, "owner", "repo").expect("an answer"),
+            "first"
+        );
+        assert_eq!(
+            http.get(&route, "owner", "repo").expect("an answer"),
+            "second"
+        );
+        assert_eq!(
+            http.get(&route, "owner", "repo").expect("an answer"),
+            "second"
+        );
+        let asked = asked.lock().expect("a lock").clone();
+        assert_eq!(asked[2], Some("\"second\"".to_string()));
+    }
+
+    #[test]
+    fn a_log_is_never_asked_with_an_etag() {
+        let (base, asked) = answering_with_etags(&["log", "log"]);
+        let http = ReadOnlyHttp::new("token".into(), base).expect("a client");
+        let route = Route::JobLog { job_id: 1 };
+
+        http.get(&route, "owner", "repo").expect("an answer");
+        http.get(&route, "owner", "repo").expect("an answer");
+        assert_eq!(*asked.lock().expect("a lock"), vec![None, None]);
     }
 
     fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
