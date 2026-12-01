@@ -73,6 +73,9 @@ contain it, so the command exits `3`.
 | `server`    | the commit the version endpoint named, or why it could not be asked           |
 | `skipped`   | steps the run skipped, as a warning. It does not change the target's state    |
 
+A skipped step is a warning and not `UNCERTAIN`, because workflows often skip steps on
+purpose, through `if:`. A skip does not mean the target was not deployed.
+
 ### Per change
 
 | Output                         | Description                                                                 |
