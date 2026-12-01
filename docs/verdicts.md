@@ -33,7 +33,7 @@ A target is `VERIFIED` when the `verify` endpoint names exactly one commit, and 
 the deployed one. A server that cannot be reached leaves the target `DEPLYD`.
 
 Skipped steps are shown as a warning. They do not change the state: a skipped step
-does not mean the target was not deployed.
+usually does not mean the target was not deployed. See [Output](output.md#per-target).
 
 ## A change
 
