@@ -201,11 +201,14 @@ pub fn find_copy(repo: &Repo, commit: &str, deployed: &str) -> Option<Copy> {
                 &format!("--grep={subject}"),
             ],
         )
-        && let Some(found) = parse_lines(&output).first()
+        // Exact, because a revert of the copy quotes the subject too.
+        && let Some(found) = parse_lines(&output)
+            .into_iter()
+            .find(|line| line.subject == subject)
     {
         return Some(Copy {
-            sha: found.sha.clone(),
-            subject: found.subject.clone(),
+            sha: found.sha,
+            subject: found.subject,
             how: "identical change",
         });
     }

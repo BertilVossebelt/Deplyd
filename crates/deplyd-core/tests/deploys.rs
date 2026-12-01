@@ -1532,3 +1532,161 @@ fn a_git_log_that_failed_is_a_missed_read_not_an_empty_history() {
     assert_eq!(found.expect("records").len(), 1);
     assert!(!world.repo.missed_a_read());
 }
+
+// ---------------------------------------------------------------------------------
+// A change that reached the deploy as a copy
+// ---------------------------------------------------------------------------------
+
+/// A world with a change on `feature` and a `release` branch beside it, both from
+/// the first commit, on `release`.
+fn copy_world(label: &str) -> (World, String) {
+    let world = World::new(label, PLAIN_WORKFLOW);
+    world.sandbox.branch("release");
+    world.sandbox.branch("feature");
+    let change = world
+        .sandbox
+        .commit("services/api/thing.txt", "new", "feat: a thing");
+    world.sandbox.switch("release");
+    // Else a copy made in the same second has the same parent and the same sha.
+    world
+        .sandbox
+        .commit("README.md", "release", "chore: start the release");
+    (world, change)
+}
+
+/// The verdict on `change` with production deployed from `deployed`.
+fn verdict_at(world: &World, change: &str, deployed: &str) -> verdict::PullRequestReport {
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(310, "2026-01-05T00:00:00Z", deployed)],
+        )
+        .jobs(310, &[StubJob::deploy(960, "deploy-api")]);
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+    verdict::commit_report(&context, &world.repo, &set, change)
+}
+
+#[test]
+fn a_recorded_cherry_pick_is_deployd_as_a_copy() {
+    let (world, change) = copy_world("copy-recorded");
+    let copy = world.sandbox.cherry_pick(&change, true);
+
+    let report = verdict_at(&world, &change, &copy);
+    assert_eq!(report.status, Status::Deplyd);
+    assert_eq!(report.targets[0].status, TargetStatus::DeplydAsCopy);
+    let found = report.targets[0].copy.as_ref().expect("the copy is named");
+    assert_eq!(found.how, "recorded cherry-pick");
+    assert_eq!(found.commit, world.sandbox.short(&copy));
+}
+
+#[test]
+fn a_cherry_pick_without_its_trailer_is_found_by_its_patch() {
+    let (world, change) = copy_world("copy-unrecorded");
+    let copy = world.sandbox.cherry_pick(&change, false);
+
+    let report = verdict_at(&world, &change, &copy);
+    assert_eq!(report.targets[0].status, TargetStatus::DeplydAsCopy);
+    let found = report.targets[0].copy.as_ref().expect("the copy is named");
+    assert_eq!(found.how, "identical change");
+    assert_eq!(found.commit, world.sandbox.short(&copy));
+}
+
+#[test]
+fn a_copy_under_another_subject_is_found_but_not_named() {
+    let (world, change) = copy_world("copy-renamed");
+    let copy = world.sandbox.commit(
+        "services/api/thing.txt",
+        "new",
+        "chore: bring the thing over",
+    );
+
+    let report = verdict_at(&world, &change, &copy);
+    assert_eq!(report.targets[0].status, TargetStatus::DeplydAsCopy);
+    let found = report.targets[0].copy.as_ref().expect("a copy");
+    assert!(found.commit.is_empty(), "no commit carries its subject");
+}
+
+#[test]
+fn a_copy_that_was_reverted_is_reverted() {
+    let (world, change) = copy_world("copy-reverted");
+    let copy = world.sandbox.cherry_pick(&change, true);
+    let revert = world.sandbox.revert(&copy);
+
+    let report = verdict_at(&world, &change, &revert);
+    assert_eq!(report.status, Status::Reverted);
+    let entry = &report.targets[0];
+    assert_eq!(entry.status, TargetStatus::Reverted);
+    let found = entry.copy.as_ref().expect("the copy is named");
+    assert_eq!(found.commit, world.sandbox.short(&copy));
+    assert_eq!(entry.reverts.len(), 1);
+    assert_eq!(entry.reverts[0].commit, world.sandbox.short(&revert));
+}
+
+#[test]
+fn an_unrecorded_copy_that_was_reverted_is_not_named_by_its_revert() {
+    let (world, change) = copy_world("copy-unrecorded-reverted");
+    let copy = world.sandbox.cherry_pick(&change, false);
+    let revert = world.sandbox.revert(&copy);
+
+    let report = verdict_at(&world, &change, &revert);
+    let entry = &report.targets[0];
+    assert_eq!(entry.status, TargetStatus::Reverted);
+    let found = entry.copy.as_ref().expect("the copy is named");
+    assert_eq!(found.commit, world.sandbox.short(&copy), "not the revert");
+    assert_eq!(entry.reverts.len(), 1);
+    assert_eq!(entry.reverts[0].commit, world.sandbox.short(&revert));
+}
+
+#[test]
+fn a_change_picked_again_after_its_copy_was_reverted_is_live() {
+    let (world, change) = copy_world("copy-picked-twice");
+    let first = world.sandbox.cherry_pick(&change, true);
+    world.sandbox.revert(&first);
+    let second = world.sandbox.cherry_pick(&change, true);
+
+    let report = verdict_at(&world, &change, &second);
+    assert_eq!(report.targets[0].status, TargetStatus::DeplydAsCopy);
+    let found = report.targets[0].copy.as_ref().expect("the copy is named");
+    assert_eq!(
+        found.commit,
+        world.sandbox.short(&second),
+        "the newest copy"
+    );
+}
+
+#[test]
+fn a_copy_changed_while_resolving_a_conflict_is_not_deployd() {
+    let (world, change) = copy_world("copy-resolved");
+    // The same file and subject, other contents: what a resolved conflict leaves.
+    let copy = world
+        .sandbox
+        .commit("services/api/thing.txt", "resolved", "feat: a thing");
+
+    let report = verdict_at(&world, &change, &copy);
+    assert_eq!(report.status, Status::NotDeplyd);
+    assert!(report.targets[0].copy.is_none());
+}
+
+#[test]
+fn a_reverted_copy_under_another_subject_stays_deployd_without_doubt() {
+    let (world, change) = copy_world("copy-renamed-reverted");
+    let copy = world.sandbox.commit(
+        "services/api/thing.txt",
+        "new",
+        "chore: bring the thing over",
+    );
+    let revert = world.sandbox.revert(&copy);
+
+    // git cherry still sees the patch, and there is no commit to find reverts of.
+    let report = verdict_at(&world, &change, &revert);
+    let entry = &report.targets[0];
+    assert_eq!(entry.status, TargetStatus::DeplydAsCopy);
+    assert!(!entry.uncertain, "rare enough for a warning, not a doubt");
+    assert!(entry.reverts.is_empty());
+    let found = entry.copy.as_ref().expect("a copy");
+    assert!(found.commit.is_empty());
+}

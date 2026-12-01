@@ -462,15 +462,28 @@ fn target_verdict(
 
     if !repo.is_ancestor(commit, &target.sha) {
         // A cherry-pick or rebase carries the same change under a different sha.
-        if let Some(copy) = history::find_copy(repo, commit, &target.sha) {
-            entry.status = TargetStatus::DeplydAsCopy;
-            entry.verified = target.verified();
-            entry.copy = Some(CopyReport {
-                commit: copy.sha,
-                how: copy.how.to_string(),
-                subject: copy.subject,
-            });
+        let Some(copy) = history::find_copy(repo, commit, &target.sha) else {
+            return entry;
+        };
+        // A copy found only by its patch has no sha to look for reverts of.
+        let reverts = if copy.sha.is_empty() {
+            Vec::new()
+        } else {
+            history::find_revert(repo, &copy.sha, &target.sha)
+        };
+        entry.copy = Some(CopyReport {
+            commit: copy.sha,
+            how: copy.how.to_string(),
+            subject: copy.subject,
+        });
+
+        if !reverts.is_empty() {
+            entry.status = TargetStatus::Reverted;
+            entry.reverts = reverts.into_iter().map(CommitReport::from).collect();
+            return entry;
         }
+        entry.status = TargetStatus::DeplydAsCopy;
+        entry.verified = target.verified();
         return entry;
     }
 
