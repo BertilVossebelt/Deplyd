@@ -617,6 +617,41 @@ fn a_change_that_shipped_and_was_undone_is_reverted_not_live() {
 }
 
 #[test]
+fn a_revert_that_was_itself_reverted_leaves_the_change_live() {
+    let world = World::new("reverted-twice", PLAIN_WORKFLOW);
+    let change = world
+        .sandbox
+        .commit("services/api/thing.txt", "new", "feat: a thing (#601)");
+    let revert = world.sandbox.revert(&change);
+    world.sandbox.revert(&revert);
+    let deployed = world.sandbox.head();
+
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(303, "2026-01-05T00:00:00Z", &deployed)],
+        )
+        .jobs(303, &[StubJob::deploy(953, "deploy-api")])
+        .pull_request(601, &merged_pr(601, "feat: a thing", &change));
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+
+    let report = verdict::pull_request_report(&context, &world.repo, &github, &set, 601);
+    assert_eq!(
+        report.status,
+        Status::Deplyd,
+        "the second revert put it back"
+    );
+    assert!(report.targets[0].reverts.is_empty());
+
+    let reverted = deplyd_core::history::reverted_commits(&world.repo, &deployed);
+    assert_eq!(reverted, vec![revert], "only the revert is still undone");
+}
+
+#[test]
 fn an_open_pull_request_is_not_merged() {
     let world = World::new("open", PLAIN_WORKFLOW);
     let deployed = world.sandbox.head();
