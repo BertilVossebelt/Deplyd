@@ -49,10 +49,13 @@ For `status pr` and `status commit`:
    whose scope covers one of them. No target at all gives `NOT COVERED`.
 3. **Per target.** When the change is an ancestor of the deployed commit, Deplyd looks
    for a revert between the two: a `This reverts commit <sha>` line or a
-   `Revert "<subject>"` commit. Found gives `REVERTED`, otherwise `DEPLYD`.
+   `Revert "<subject>"` commit. Found gives `REVERTED`, otherwise `DEPLYD`. A revert
+   that was itself reverted does not count.
 4. **Copies.** When the change is not an ancestor, Deplyd looks for the same change
    under another commit: a `(cherry picked from commit <sha>)` line, or the same patch
    according to `git cherry`. Found gives `DEPLYD as a copy`, otherwise `NOT DEPLYD`.
+   A reverted copy gives `REVERTED`. A copy with another subject is found by its patch
+   only. Deplyd then has no commit to check for reverts, and the report warns.
    When an earlier deploy of that target did contain the change, the report says when
    it was live.
 5. **Overall.** One `REVERTED` target makes the change `REVERTED`. When every target has
