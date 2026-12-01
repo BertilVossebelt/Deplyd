@@ -4,10 +4,13 @@ _Is my pull request deployed?_
 
 GitHub's deployments page shows one row per deploy run with one commit title.
 It never shows which commits went out, so answering this by hand means opening runs,
-reading logs, and comparing SHAs.
+reading logs, and comparing SHAs. Even then, a cherry-pick, a revert or a newer deploy
+that failed is easy to miss.
 
-Deplyd does that for you. It names the commit each environment was last deployed
-from and tells you which of your changes are in it. It works for any repo that
+Deplyd does all of that for you. It names the commit each environment was last
+deployed from and tells you which of your changes are in it, also when they were
+squashed, cherry-picked, rebased or reverted. It warns when a newer deploy failed or is
+still running, and can ask your server which commit it runs. It works for any repo that
 deploys through GitHub Actions or GitHub Deployments, which is where services like
 Vercel and Netlify record their deploys.
 
