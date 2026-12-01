@@ -18,7 +18,7 @@ Built for the case where you cannot change anything: no access to the servers, n
 authority over the deploy workflows, no pipeline step you are allowed to add. It
 installs nothing into your repository.
 
-![deplyd reporting what is deployed, checking a pull request, registering a notification hook, and watching a deploy go live](docs/demo.gif)
+![deplyd reporting what is deployed, checking a pull request, registering a notification hook, and watching a deploy go live](demo.gif)
 
 
 ## Install
