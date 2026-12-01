@@ -173,7 +173,13 @@ pub fn find_copy(repo: &Repo, commit: &str, deployed: &str) -> Option<Copy> {
 
     // git cherry compares by patch id, so a copy with a different sha still matches.
     // A leading "-" means the deployed commit already contains an equivalent change.
-    let marks = repo.run(Verb::Cherry, &[deployed, commit]).ok()?;
+    let marks = match repo.run(Verb::Cherry, &[deployed, commit]) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return None;
+        }
+    };
     let equivalent = marks.lines().into_iter().any(|line| {
         let mut parts = line.split_whitespace();
         parts.next() == Some("-") && parts.next().is_some_and(|sha| sha == commit)

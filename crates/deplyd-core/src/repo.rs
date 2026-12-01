@@ -45,6 +45,8 @@ pub struct Output {
     pub stdout: String,
     pub stderr: String,
     pub ok: bool,
+    /// None when git was ended by a signal.
+    pub code: Option<i32>,
 }
 
 impl Output {
@@ -72,6 +74,9 @@ pub struct Repo {
     default_branch: std::cell::RefCell<Option<String>>,
     /// Set when a read failed and was handed on as an empty one.
     missed: std::cell::Cell<bool>,
+    /// Every failed read so far. Never cleared, so a verdict can see its own misses
+    /// without taking them from the next look.
+    misses: std::cell::Cell<u32>,
 }
 
 impl Repo {
@@ -101,6 +106,7 @@ impl Repo {
             fetched: std::cell::Cell::new(false),
             default_branch: std::cell::RefCell::new(None),
             missed: std::cell::Cell::new(false),
+            misses: std::cell::Cell::new(0),
         })
     }
 
@@ -118,8 +124,15 @@ impl Repo {
         self.missed.replace(false)
     }
 
+    /// How many reads have failed so far. Unlike `missed_a_read`, asking does not
+    /// reset it.
+    pub fn missed_reads(&self) -> u32 {
+        self.misses.get()
+    }
+
     pub(crate) fn note_missed_read(&self) {
         self.missed.set(true);
+        self.misses.set(self.misses.get() + 1);
     }
 
     pub fn run(&self, verb: Verb, args: &[&str]) -> Result<Output, RepoError> {
@@ -132,6 +145,7 @@ impl Repo {
             stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
             ok: output.status.success(),
+            code: output.status.code(),
         })
     }
 
@@ -207,37 +221,49 @@ impl Repo {
         None
     }
 
-    /// Whether `ancestor` is contained in `descendant`.
+    /// Whether `ancestor` is contained in `descendant`. A failed git call answers
+    /// false and is noted as a missed read.
     pub fn is_ancestor(&self, ancestor: &str, descendant: &str) -> bool {
-        self.run(Verb::MergeBase, &["--is-ancestor", ancestor, descendant])
-            .map(|output| output.ok)
-            .unwrap_or(false)
+        let Ok(output) = self.run(Verb::MergeBase, &["--is-ancestor", ancestor, descendant]) else {
+            self.note_missed_read();
+            return false;
+        };
+        // Exit code 1 is the "no"; anything else is git failing to answer.
+        if !output.ok && output.code != Some(1) {
+            self.note_missed_read();
+        }
+        output.ok
     }
 
-    /// The files a commit changed. `show` prints nothing for a clean merge, whose
-    /// combined diff is empty, so a merge is diffed against its first parent.
-    pub fn commit_files(&self, sha: &str) -> Vec<String> {
-        let parents = self
-            .run(Verb::RevList, &["--parents", "-n", "1", sha])
-            .map(|output| {
-                output
-                    .trimmed()
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+    /// The files a commit changed, or None when git could not say. `show` prints
+    /// nothing for a clean merge, whose combined diff is empty, so a merge is diffed
+    /// against its first parent.
+    pub fn commit_files(&self, sha: &str) -> Option<Vec<String>> {
+        let parents = match self.run(Verb::RevList, &["--parents", "-n", "1", sha]) {
+            Ok(output) if output.ok => output,
+            _ => {
+                self.note_missed_read();
+                return None;
+            }
+        };
+        let is_merge = parents.trimmed().split_whitespace().count() > 2;
 
-        let output = if parents.len() > 2 {
+        let output = if is_merge {
             let first_parent = format!("{sha}^1");
             self.run(Verb::Diff, &["--name-only", &first_parent, sha])
         } else {
             self.run(Verb::Show, &["--name-only", "--format=", sha])
         };
 
-        output
-            .map(|output| output.lines().into_iter().map(str::to_string).collect())
-            .unwrap_or_default()
+        match output {
+            Ok(output) if output.ok => {
+                Some(output.lines().into_iter().map(str::to_string).collect())
+            }
+            _ => {
+                self.note_missed_read();
+                None
+            }
+        }
     }
 
     /// Resolves anything git accepts as a revision - a short sha, a branch, a tag,

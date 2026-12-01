@@ -652,6 +652,61 @@ fn a_revert_that_was_itself_reverted_leaves_the_change_live() {
 }
 
 #[test]
+fn a_deployed_commit_git_cannot_read_makes_the_verdict_uncertain() {
+    let world = World::new("deployed-unreadable", PLAIN_WORKFLOW);
+    let change = world
+        .sandbox
+        .commit("services/api/thing.txt", "new", "feat: a thing (#602)");
+    let deployed = world.sandbox.head();
+
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(304, "2026-01-05T00:00:00Z", &deployed)],
+        )
+        .jobs(304, &[StubJob::deploy(954, "deploy-api")])
+        .pull_request(602, &merged_pr(602, "feat: a thing", &change));
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let mut set = build_targets(&context, &world.repo, &github, &runs);
+    // A sha git does not have makes every read of the deploy fail.
+    set.targets[0].sha = "0".repeat(40);
+
+    let report = verdict::pull_request_report(&context, &world.repo, &github, &set, 602);
+    assert_eq!(report.status, Status::NotDeplyd);
+    assert!(
+        report.targets[0].uncertain,
+        "git failing is not 'not deployed'"
+    );
+}
+
+#[test]
+fn git_failing_to_answer_is_told_apart_from_no() {
+    let world = World::new("ancestor-failed", PLAIN_WORKFLOW);
+    let first = world.sandbox.head();
+    let later = world.sandbox.commit("README.md", "one", "Update README");
+    let unknown = "0".repeat(40);
+
+    assert!(!world.repo.is_ancestor(&later, &first));
+    assert!(!world.repo.missed_a_read(), "a real no");
+
+    assert!(!world.repo.is_ancestor(&later, &unknown));
+    assert!(world.repo.missed_a_read(), "git failing");
+
+    assert_eq!(world.repo.commit_files(&unknown), None);
+    assert!(
+        world.repo.missed_a_read(),
+        "no files read is not 'no files'"
+    );
+
+    let empty = world.sandbox.empty_commit("chore: nothing");
+    assert_eq!(world.repo.commit_files(&empty), Some(Vec::new()));
+    assert!(!world.repo.missed_a_read());
+}
+
+#[test]
 fn an_open_pull_request_is_not_merged() {
     let world = World::new("open", PLAIN_WORKFLOW);
     let deployed = world.sandbox.head();
