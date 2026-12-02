@@ -229,3 +229,67 @@ fn a_workflow_that_cannot_be_read_says_which_line() {
     assert_eq!(error.line, 3);
     assert!(error.reason.contains("tag"), "got: {error}");
 }
+
+#[test]
+fn a_local_composite_action_counts_by_its_name_only() {
+    // Detection never opens `./.github/actions/deploy`: its name makes the job ship,
+    // and its checkout of an input ref counts for nothing.
+    let release = facts("composite-deploy", "release.yml");
+    let ship = release.job("ship").expect("ship job");
+    assert!(ship.deploys);
+    assert!(ship.calls_workflow.is_none(), "a step's uses is not a call");
+    assert!(release.deploys_by_action);
+    assert!(!release.needs_log());
+
+    // Only the rules for the job itself find it, here its name.
+    let web = facts("composite-deploy", "web.yml");
+    assert!(web.job("deploy-web").expect("deploy-web job").deploys);
+    assert!(!web.needs_log());
+}
+
+#[test]
+fn a_deploy_action_outside_the_known_list_counts_by_its_name() {
+    let facts = facts("unlisted-action", "release.yml");
+    let ship = facts.job("ship").expect("ship job");
+    assert!(ship.deploys);
+    assert!(facts.deploys_by_action);
+    assert!(facts.declared_environments.is_empty());
+}
+
+#[test]
+fn an_action_whose_owner_says_deploy_does_not_count() {
+    let workflow = "jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: deploy-tools/lint@v1
+";
+    let facts = deplyd_core::detect::facts_from_str("lint.yml", workflow).expect("parses");
+    assert!(!facts.job("lint").expect("lint job").deploys);
+}
+
+#[test]
+fn a_same_repo_workflow_called_with_an_input_ref_needs_the_log() {
+    let caller = facts("local-reusable", "deploy-production.yml");
+    let job = caller.job("deploy").expect("deploy job");
+    assert_eq!(job.calls_workflow.as_deref(), Some("deploy-service.yml"));
+    assert_eq!(job.step_count, 0);
+    assert!(
+        job.environment.is_none(),
+        "the environment is an input, not declared"
+    );
+    // The `ref` passed under the job's `with:` is not read; the call alone needs the log.
+    assert!(!caller.uses_input_ref);
+    assert!(caller.calls_workflow);
+    assert!(caller.needs_log());
+
+    // The called file, read on its own, checks out the input ref itself.
+    let called = facts("local-reusable", "deploy-service.yml");
+    assert!(called.uses_input_ref);
+    assert!(!called.calls_workflow);
+    assert!(
+        called.declared_environments.is_empty(),
+        "chosen at run time"
+    );
+    assert_eq!(called.working_directories, vec!["services/api"]);
+}

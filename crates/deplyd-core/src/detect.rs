@@ -321,7 +321,8 @@ fn job_ships(job: &Node) -> bool {
     for step in steps.items() {
         if let Some(uses) = step.get_str(&["uses"]) {
             let name = uses.split('@').next().unwrap_or(uses).to_lowercase();
-            if DEPLOY_ACTIONS.contains(&name.as_str()) || ships_as_image(&name) {
+            let known = DEPLOY_ACTIONS.contains(&name.as_str()) || ships_as_image(&name);
+            if known || action_named_for_deploying(&name) {
                 return true;
             }
         }
@@ -336,6 +337,15 @@ fn job_ships(job: &Node) -> bool {
         }
     }
     false
+}
+
+/// An action with the word deploy in its name, like `easingthemes/ssh-deploy`.
+fn action_named_for_deploying(name: &str) -> bool {
+    // The owner is left out: an organisation that makes deploy tools also publishes others.
+    let without_owner = name.split_once('/').map_or(name, |(_, rest)| rest);
+    segments(without_owner)
+        .iter()
+        .any(|word| word == "deploy" || word == "deployment")
 }
 
 /// A `docker://` image that ships, with or without its registry and tag.

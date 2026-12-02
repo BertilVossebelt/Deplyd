@@ -1,0 +1,13 @@
+name: Release
+on:
+  push:
+    branches: [main]
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Copy to the server
+        uses: easingthemes/ssh-deploy@v5
+        with:
+          REMOTE_HOST: example.com
