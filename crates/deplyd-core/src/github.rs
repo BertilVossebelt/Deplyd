@@ -20,6 +20,10 @@ pub const DEPLOYMENTS_PER_ENVIRONMENT: u32 = 20;
 /// How many requests may be in flight. Modest on purpose: secondary rate limits
 /// punish bursts, and eight is most of the win.
 pub const MAX_IN_FLIGHT: usize = 8;
+/// GitHub's largest page of a run's jobs.
+const JOBS_PER_PAGE: usize = 100;
+/// GitHub caps a workflow run at 256 jobs per matrix, so ten pages is room to spare.
+const MAX_JOB_PAGES: u32 = 10;
 
 #[derive(Debug, Clone, Deserialize)]
 struct Release {
@@ -160,6 +164,8 @@ impl Job {
 
 #[derive(Debug, Clone, Deserialize)]
 struct JobsResponse {
+    #[serde(default)]
+    total_count: usize,
     #[serde(default)]
     jobs: Vec<Job>,
 }
@@ -467,12 +473,7 @@ impl GitHub {
             return found;
         }
 
-        let jobs = self
-            .read(&Route::RunJobs { run_id })
-            .and_then(|body| self.parse::<JobsResponse>(&body))
-            .map(|parsed| parsed.jobs)
-            .unwrap_or_default();
-
+        let jobs = self.fetch_jobs_uncached(run_id);
         if let Ok(mut caches) = self.caches.lock() {
             caches.jobs.insert(run_id, jobs.clone());
         }
@@ -513,11 +514,24 @@ impl GitHub {
         }
     }
 
+    /// Every job of a run, over as many pages as GitHub splits them into.
     fn fetch_jobs_uncached(&self, run_id: u64) -> Vec<Job> {
-        self.read(&Route::RunJobs { run_id })
-            .and_then(|body| self.parse::<JobsResponse>(&body))
-            .map(|parsed| parsed.jobs)
-            .unwrap_or_default()
+        let mut jobs = Vec::new();
+        for page in 1..=MAX_JOB_PAGES {
+            let Some(parsed) = self
+                .read(&Route::RunJobs { run_id, page })
+                .and_then(|body| self.parse::<JobsResponse>(&body))
+            else {
+                break;
+            };
+
+            let on_this_page = parsed.jobs.len();
+            jobs.extend(parsed.jobs);
+            if on_this_page < JOBS_PER_PAGE || jobs.len() >= parsed.total_count {
+                break;
+            }
+        }
+        jobs
     }
 
     /// One job's log as plain text. Per job, not per run: the run endpoint sends

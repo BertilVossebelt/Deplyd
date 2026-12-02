@@ -256,11 +256,24 @@ impl StubGitHub {
         self
     }
 
-    pub fn jobs(mut self, run_id: u64, jobs: &[StubJob]) -> Self {
+    pub fn jobs(self, run_id: u64, jobs: &[StubJob]) -> Self {
+        self.jobs_page(run_id, 1, jobs, jobs.len())
+    }
+
+    /// One page of a run's jobs, out of `total` jobs over all pages.
+    pub fn jobs_page(mut self, run_id: u64, page: u32, jobs: &[StubJob], total: usize) -> Self {
         let documents: Vec<String> = jobs.iter().map(StubJob::to_json).collect();
+        let key = if page == 1 {
+            format!("jobs:{run_id}")
+        } else {
+            format!("jobs:{run_id}:{page}")
+        };
         self.answers.insert(
-            format!("jobs:{run_id}"),
-            format!("{{\"jobs\":[{}]}}", documents.join(",")),
+            key,
+            format!(
+                "{{\"total_count\":{total},\"jobs\":[{}]}}",
+                documents.join(",")
+            ),
         );
         self
     }
@@ -333,7 +346,8 @@ impl StubGitHub {
     fn key(route: &Route) -> String {
         match route {
             Route::WorkflowRuns { workflow_file, .. } => format!("runs:{workflow_file}"),
-            Route::RunJobs { run_id } => format!("jobs:{run_id}"),
+            Route::RunJobs { run_id, page: 1 } => format!("jobs:{run_id}"),
+            Route::RunJobs { run_id, page } => format!("jobs:{run_id}:{page}"),
             Route::JobLog { job_id } => format!("log:{job_id}"),
             Route::Deployments { environment, .. } => {
                 format!("deployments:{}", environment.clone().unwrap_or_default())

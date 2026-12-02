@@ -26,7 +26,8 @@ pub enum Route {
     /// Recent runs of one workflow file.
     WorkflowRuns { workflow_file: String, limit: u32 },
     /// The jobs of one run, with their steps and conclusions.
-    RunJobs { run_id: u64 },
+    /// One page of a run's jobs, 100 to a page, counted from 1.
+    RunJobs { run_id: u64, page: u32 },
     /// One job's log. Per job, not per run: that endpoint returns a zip.
     JobLog { job_id: u64 },
     /// Deployments, optionally for one environment.
@@ -64,7 +65,9 @@ impl Route {
                 "{base}/actions/workflows/{}/runs?per_page={limit}",
                 encode_component(workflow_file)
             ),
-            Route::RunJobs { run_id } => format!("{base}/actions/runs/{run_id}/jobs?per_page=100"),
+            Route::RunJobs { run_id, page } => {
+                format!("{base}/actions/runs/{run_id}/jobs?per_page=100&page={page}")
+            }
             Route::JobLog { job_id } => format!("{base}/actions/jobs/{job_id}/logs"),
             Route::Deployments { environment, limit } => match environment {
                 Some(name) => format!(
@@ -417,7 +420,7 @@ pub fn routes_are_read_only() -> Result<Vec<String>, Denied> {
             workflow_file: "deploy.yml".into(),
             limit: 15,
         },
-        Route::RunJobs { run_id: 1 },
+        Route::RunJobs { run_id: 1, page: 1 },
         Route::JobLog { job_id: 1 },
         Route::Deployments {
             environment: Some("production".into()),

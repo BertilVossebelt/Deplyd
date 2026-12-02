@@ -27,7 +27,8 @@ impl FileTransport {
     fn file_for(route: &Route) -> String {
         match route {
             Route::WorkflowRuns { workflow_file, .. } => format!("runs-{workflow_file}.json"),
-            Route::RunJobs { run_id } => format!("jobs-{run_id}.json"),
+            Route::RunJobs { run_id, page: 1 } => format!("jobs-{run_id}.json"),
+            Route::RunJobs { run_id, page } => format!("jobs-{run_id}-{page}.json"),
             Route::JobLog { job_id } => format!("log-{job_id}.txt"),
             Route::Deployments { environment, .. } => format!(
                 "deployments-{}.json",

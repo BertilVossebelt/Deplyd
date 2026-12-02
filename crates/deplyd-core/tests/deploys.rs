@@ -157,6 +157,24 @@ fn jobs_that_do_not_parse_are_a_missed_read() {
 }
 
 #[test]
+fn a_run_with_more_jobs_than_one_page_is_read_to_the_last_page() {
+    // A matrix can give a run more jobs than GitHub puts on one page. The deploy
+    // job on the second page must not be missed.
+    let first_page: Vec<StubJob> = (1..=100).map(|id| StubJob::deploy(id, "test")).collect();
+    let second_page = [StubJob::deploy(101, "deploy-api")];
+    let stub = StubGitHub::new()
+        .jobs_page(100, 1, &first_page, 101)
+        .jobs_page(100, 2, &second_page, 101);
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+
+    let jobs = github.jobs(100);
+
+    assert_eq!(jobs.len(), 101);
+    assert!(jobs.iter().any(|job| job.name == "deploy-api"));
+    assert!(!github.missed_a_read());
+}
+
+#[test]
 fn a_log_github_no_longer_has_is_an_answer_not_a_missed_read() {
     let github = GitHub::new(Box::new(StubGitHub::new()), "acme".into(), "widgets".into());
 
