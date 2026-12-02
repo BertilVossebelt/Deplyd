@@ -14,7 +14,7 @@
 #
 # then:
 #
-#   deplyd hooks add .\example-hooks\slack.ps1
+#   deplyd hooks add .\hooks\slack.ps1
 #   deplyd hooks test
 #
 # The changes are grouped by the scope of their conventional commit title, so
@@ -23,8 +23,8 @@
 # Deploys starting and single changes going live are left out; a channel
 # wants one message per deploy.
 #
-# Deplyd hands a hook one JSON event on stdin and nothing else. Copy this and
-# change it; it is meant to be a starting point, not a dependency.
+# Deplyd hands a hook one JSON event on stdin and nothing else. Use this as it
+# is, or copy it and change it to your needs.
 
 $ErrorActionPreference = 'Stop'
 

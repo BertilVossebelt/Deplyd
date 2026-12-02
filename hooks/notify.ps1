@@ -1,10 +1,10 @@
 # A deplyd hook: one desktop notification per event, in the Action Center.
 #
-#   deplyd hooks add .\example-hooks\notify.ps1
+#   deplyd hooks add .\hooks\notify.ps1
 #   deplyd hooks test
 #
-# Deplyd hands a hook one JSON event on stdin and nothing else. Copy this and
-# change it; it is meant to be a starting point, not a dependency.
+# Deplyd hands a hook one JSON event on stdin and nothing else. Use this as it
+# is, or copy it and change it to your needs.
 
 $ErrorActionPreference = 'Stop'
 
