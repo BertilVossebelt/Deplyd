@@ -2801,10 +2801,9 @@ fn show_self_check() {
     let booted = deplyd_core::startup::all();
     match deplyd_core::startup::os_location() {
         Ok(_) if !booted.is_empty() => {
-            println!(
-                "  and at login, boot  {} entry, each where you asked:",
-                booted.len()
-            );
+            let count = booted.len();
+            let plural = if count == 1 { "entry" } else { "entries" };
+            println!("  and at login, boot  {count} {plural}, each where you asked:");
             for entry in &booted {
                 println!("                      {}", entry.os_file);
             }
