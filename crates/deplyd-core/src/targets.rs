@@ -217,17 +217,27 @@ fn job_ships(facts: &crate::detect::JobFacts) -> bool {
 
 /// Ignore words that matched a job name, by whole word: matching anywhere made
 /// "deploy-latest" contain "test". The start of a longer word still counts, so
-/// "prod" catches "production".
+/// "prod" catches "production", and an entry of several words like "build-image"
+/// matches those words in a row.
 pub fn matched_ignore_words(name: &str, ignore_jobs: &[String]) -> Vec<String> {
     let words = crate::detect::segments(name);
     ignore_jobs
         .iter()
-        .filter(|entry| {
-            let needle = token(entry);
-            !needle.is_empty() && words.iter().any(|word| word.starts_with(&needle))
-        })
+        .filter(|entry| contains_words_in_a_row(&words, &crate::detect::segments(entry)))
         .cloned()
         .collect()
+}
+
+fn contains_words_in_a_row(words: &[String], entry_words: &[String]) -> bool {
+    if entry_words.is_empty() {
+        return false;
+    }
+    words.windows(entry_words.len()).any(|window| {
+        window
+            .iter()
+            .zip(entry_words)
+            .all(|(word, entry_word)| word.starts_with(entry_word.as_str()))
+    })
 }
 
 /// The commit a job checked out, read from its own log. `actions/checkout`
