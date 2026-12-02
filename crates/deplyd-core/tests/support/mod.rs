@@ -85,6 +85,28 @@ impl Sandbox {
         self.head()
     }
 
+    /// Reverts a merge against its first parent, as GitHub's revert button does.
+    pub fn revert_merge(&self, sha: &str) -> String {
+        self.git(&["revert", "--no-edit", "-m", "1", sha]);
+        self.head()
+    }
+
+    /// Adds commits touching nothing on top of the current branch in one go, for
+    /// history too long to build a commit at a time.
+    pub fn empty_commits(&self, messages: &[String]) {
+        let branch = self.run_git(&["symbolic-ref", "HEAD"]).trim().to_string();
+        let mut stream = String::new();
+        for (index, message) in messages.iter().enumerate() {
+            stream.push_str(&format!("commit {branch}\n"));
+            stream.push_str("committer Ada Lovelace <ada@example.invalid> 1767225600 +0000\n");
+            stream.push_str(&format!("data {}\n{message}\n", message.len()));
+            if index == 0 {
+                stream.push_str(&format!("from {branch}^0\n"));
+            }
+        }
+        self.run_git_with_input(&["fast-import", "--quiet"], &stream);
+    }
+
     /// Copies a commit onto HEAD. `record` adds the "(cherry picked from commit
     /// ...)" line, as `-x` does.
     pub fn cherry_pick(&self, sha: &str, record: bool) -> String {
@@ -209,6 +231,33 @@ impl Sandbox {
             .output()
             .expect("git should be installed to run the suite");
         String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    #[allow(clippy::disallowed_types)] // the sandbox is the tests' gateway
+    fn run_git_with_input(&self, args: &[&str], input: &str) {
+        use std::io::Write;
+
+        let home = self.root.join("home");
+        let mut child = std::process::Command::new("git")
+            .args(args)
+            .current_dir(self.path())
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("GIT_CONFIG_GLOBAL", home.join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("git should run");
+        child
+            .stdin
+            .take()
+            .expect("stdin")
+            .write_all(input.as_bytes())
+            .expect("write to git");
+        let status = child.wait().expect("git should finish");
+        assert!(status.success(), "git {args:?} failed");
     }
 }
 

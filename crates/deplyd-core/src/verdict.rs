@@ -477,10 +477,17 @@ fn target_verdict(
             subject: copy.subject,
         });
 
-        if !reverts.is_empty() {
-            entry.status = TargetStatus::Reverted;
-            entry.reverts = reverts.into_iter().map(CommitReport::from).collect();
-            return entry;
+        match undone_in_target(repo, target, files, reverts) {
+            Undone::All(reverts) => {
+                entry.status = TargetStatus::Reverted;
+                entry.reverts = reverts.into_iter().map(CommitReport::from).collect();
+                return entry;
+            }
+            Undone::Part(reverts) => {
+                entry.uncertain = true;
+                entry.reverts = reverts.into_iter().map(CommitReport::from).collect();
+            }
+            Undone::Nothing => {}
         }
         entry.status = TargetStatus::DeplydAsCopy;
         entry.verified = target.verified();
@@ -489,10 +496,17 @@ fn target_verdict(
 
     // A revert is an ancestor too, so say which of the two happened.
     let reverts = history::find_revert(repo, commit, &target.sha);
-    if !reverts.is_empty() {
-        entry.status = TargetStatus::Reverted;
-        entry.reverts = reverts.into_iter().map(CommitReport::from).collect();
-        return entry;
+    match undone_in_target(repo, target, files, reverts) {
+        Undone::All(reverts) => {
+            entry.status = TargetStatus::Reverted;
+            entry.reverts = reverts.into_iter().map(CommitReport::from).collect();
+            return entry;
+        }
+        Undone::Part(reverts) => {
+            entry.uncertain = true;
+            entry.reverts = reverts.into_iter().map(CommitReport::from).collect();
+        }
+        Undone::Nothing => {}
     }
 
     entry.status = TargetStatus::Deplyd;
@@ -504,6 +518,64 @@ fn target_verdict(
         .map(CommitReport::from)
         .collect();
     entry
+}
+
+/// How much of the change inside one target its reverts undo, with the reverts
+/// that undo any of it.
+enum Undone {
+    Nothing,
+    Part(Vec<CommitLine>),
+    All(Vec<CommitLine>),
+}
+
+/// Compares the files the reverts changed with the change's files inside the
+/// target. Without the files to compare, a revert counts as undoing everything.
+fn undone_in_target(
+    repo: &Repo,
+    target: &Target,
+    files: &[String],
+    reverts: Vec<CommitLine>,
+) -> Undone {
+    if reverts.is_empty() {
+        return Undone::Nothing;
+    }
+    let in_target: Vec<&String> = files
+        .iter()
+        .filter(|file| target.covers(std::slice::from_ref(*file)))
+        .collect();
+    if in_target.is_empty() {
+        return Undone::All(reverts);
+    }
+
+    let mut touching = Vec::new();
+    let mut undone: Vec<&String> = Vec::new();
+    for revert in reverts {
+        // A read that failed is a missed read, so the verdict is marked uncertain.
+        let Some(revert_files) = repo.commit_files(&revert.sha) else {
+            undone.extend(in_target.iter().copied());
+            touching.push(revert);
+            continue;
+        };
+        let hits: Vec<&String> = in_target
+            .iter()
+            .copied()
+            .filter(|file| revert_files.contains(*file))
+            .collect();
+        if hits.is_empty() {
+            continue;
+        }
+        undone.extend(hits);
+        touching.push(revert);
+    }
+
+    if touching.is_empty() {
+        return Undone::Nothing;
+    }
+    let all_undone = in_target.iter().all(|file| undone.contains(file));
+    if all_undone {
+        return Undone::All(touching);
+    }
+    Undone::Part(touching)
 }
 
 struct FoundPullRequest {
