@@ -1747,7 +1747,7 @@ fn stop_for_context(error: &ContextError) -> ! {
                 path.display().to_string(),
                 reason.clone(),
                 "Ignoring it would drop the corrections it exists to hold, so deplyd stops.".into(),
-                "Fix the JSON, or delete the file to go back to what detection finds.".into(),
+                "Fix the JSON, or delete the file to go back to what auto-configuration finds.".into(),
             ],
         ),
         ContextError::BadDeployPattern { pattern, reason } => render::stop(
