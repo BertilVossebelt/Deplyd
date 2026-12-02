@@ -56,11 +56,19 @@ fn verbs_the_binary_offers() -> Vec<String> {
 fn commands_the_readme_lists(text: &str) -> Vec<(String, Option<String>)> {
     let mut found = Vec::new();
 
-    // The block starts on the line spelling out the first verb in full.
-    let block = text
-        .lines()
-        .skip_while(|line| !line.starts_with("deplyd status"))
-        .take_while(|line| !line.starts_with("```"));
+    // The listing is split into a code block per group of commands, and every
+    // line of it spells out `deplyd`.
+    let mut in_block = false;
+    let mut block = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("```") {
+            in_block = !in_block;
+            continue;
+        }
+        if in_block && line.starts_with("deplyd ") {
+            block.push(line);
+        }
+    }
     for line in block {
         // The block is two columns, held apart by a run of spaces: the command
         // on the left, what it does on the right. Only the left half is a claim.
@@ -164,7 +172,8 @@ fn every_command_the_binary_offers_is_in_the_readme() {
 #[test]
 fn the_readme_does_not_still_use_the_old_vocabulary() {
     let text = readme_and_docs();
-    for stale in ["PUBLISHED", "NOT LIVE", "LIVE in", "-Json", "-RepoPath"] {
+    // The old flags with the space before them, so PowerShell's ConvertFrom-Json passes.
+    for stale in ["PUBLISHED", "NOT LIVE", "LIVE in", " -Json", " -RepoPath"] {
         assert!(
             !text.contains(stale),
             "the README still says {stale:?}, which the tool no longer prints"

@@ -1,57 +1,244 @@
 # Scripting
 
-`status pr` and `status commit` exit on their verdict, so no parsing is needed:
+`status` and `watch` can give a script the same answers they show a person. This page is the reference
+for both ways a script reads the answer. The exit code answers one yes-or-no question
+and needs no parsing. JSON gives the full report, for `jq` or your own code.
+
+To wait for a deploy in a CI job, see [Wait for a deploy in CI](ci.md).
+
+## Exit codes
+
+`status pr` and `status commit` end with an exit code that matches their verdict.
+The text report still prints, so a person reading the CI log sees why:
 
 ```bash
-deplyd status pr 412 -E production
+deplyd status pr 412 --environment production
 [ $? -le 1 ] || echo "not deployed"
 ```
 
-| Exit | Description                                                  |
-|------|--------------------------------------------------------------|
-| `0`  | deployed, and every server confirms it: `VERIFIED`           |
-| `1`  | deployed, on evidence with nothing shaky about it            |
-| `2`  | could not run                                                |
-| `3`  | not deployed, including a change no target covers            |
-| `4`  | reverted                                                     |
-| `5`  | not merged                                                   |
-| `6`  | no such pull request, or no access to it                     |
-| `7`  | deployed, but a target is `UNCERTAIN`: read the report first |
+| Exit | Verdict                                                                   |
+|------|---------------------------------------------------------------------------|
+| `0`  | `VERIFIED`                                                                |
+| `1`  | `DEPLYD`                                                                  |
+| `2`  | none: Deplyd could not run                                                |
+| `3`  | `NOT DEPLYD`, `NOT COVERED`, or the commit is not in your clone           |
+| `4`  | `REVERTED`                                                                |
+| `5`  | `NOT MERGED`                                                              |
+| `6`  | not found: no such pull request, or no access to it                       |
+| `7`  | `DEPLYD` or `VERIFIED`, but a target is `UNCERTAIN`: read the report first |
 
-Accept `0` and `1` to be strict, or only `0` when every target is in `verify`.
-`watch` exits on the same codes.
+[Verdicts](verdicts.md#all-verdicts) explains what each verdict means.
 
-`--json` prints one document and nothing else. `deplyd status --json` lists every target
-and change, and exits `0` whenever it could answer at all.
+`0` and `1` both mean deployed. `1` is the normal answer: Deplyd found the change in
+the deployed commit, but nothing on the server confirmed the commit is running.
+`0` needs the server to confirm it, which only happens for targets that have `verify`
+set (see [Verify against your server](verify.md)). So accept `0` and `1`, or only `0` when
+every target has `verify`.
+
+`7` means deployed, but Deplyd doubts the evidence, for example because a newer deploy
+failed or the run log is gone. Treat `7` as a reason for a person to look, not as a
+pass. [Verdicts](verdicts.md) explains when a target becomes `UNCERTAIN`.
+
+`deplyd status` exits `0` whenever it could answer at all, because it answers no
+yes-or-no question. Read its JSON instead.
 
 ## JSON
 
-| Command                         | Document                                     |
-|---------------------------------|----------------------------------------------|
-| `status`                        | `author`, `environment`, `targets`, `changes` |
-| `status pr`, `status commit`    | `change`, `targets`                          |
-| `status run`                    | `runId`, `environment`, `targets`            |
-| `watch`                         | one event per line, as handed to [hooks](hooks.md) |
+Use JSON when one exit code is not enough: to list changes, to show which target runs
+which commit, or to build your own message. Add `--json` to a command and it prints
+one JSON document and nothing else. The document holds the same verdicts as the text
+report, so a script and a person never get different answers.
 
-`author` is `null` with `--anyone`. Each entry in `targets` has, among others:
+> [!NOTE]
+> **Why are they always the same?**
+> The verdict engine returns data and never prints. The text report prints that
+> data, `--json` serialises it, and the exit code comes from it too.
 
-| Field          | Description                                                  |
-|----------------|--------------------------------------------------------------|
-| `label`        | the target                                                   |
-| `environment`  | its environment                                              |
-| `commit`       | the deployed commit                                          |
-| `state`        | `deplyd`, `verified` or `uncertain`                          |
-| `runId`, `runUrl` | the deploy run                                            |
-| `scope`        | the paths the target covers                                  |
-| `skipped`      | steps the run skipped                                        |
-| `server`       | what the `verify` endpoint said, absent without `verify`     |
+For example, these commands list your live changes, and print the verdict for pull
+request 412:
 
-Each entry in `changes` has `label`, `author`, `id`, `title`, `commit`, `url` and
-`reverted`.
+```bash
+deplyd status --json | jq -r '.changes[] | "\(.id) \(.title)"'
+deplyd status pr 412 --json | jq -r '.change.status'
+```
 
-`change` in `status pr` has `kind` (`pullRequest` or `commit`), `number`, `title`,
-`commit`, `environment`, `status`, `uncertain` and `targets`, one per target with its
-own `status`. `status` is one of `verified`, `deplyd`, `not-deplyd`, `reverted`,
-`not-merged`, `not-found`, `not-covered` or `commit-missing-locally`.
+Each command prints its own kind of document:
+
+| Command                      | Document                                            |
+|------------------------------|-----------------------------------------------------|
+| `status`                     | what each target runs, and your changes in it       |
+| `status pr`, `status commit` | the verdict for one change                          |
+| `status run`                 | the changes one deploy run shipped, per target      |
+| `watch`                      | one event per line, see [Hook events](hook-events.md) |
+
+### Status
+
+`deplyd status --json` answers two questions: what does each target run, and which of
+your changes are in it. The document has one part per question, `targets` and
+`changes`. Above them, `environment` is the environment Deplyd looked at, and `author`
+is the person whose changes are listed (`null` with `--anyone`).
+
+This is a real run on the repo of these docs, shortened to one change:
+
+```json
+{
+  "author": "BertilVossebelt",
+  "environment": "github-pages",
+  "targets": [
+    {
+      "label": "DEPLOY",
+      "environment": "github-pages",
+      "commit": "208c22f42c26d5261fe6a8d84d3fb9406786b71e",
+      "state": "deplyd",
+      "scope": ["docs", "README.md", ".github/workflows/publish-docs.yml"],
+      "skipped": [],
+      "runId": 46766625684,
+      "runUrl": "https://github.com/BertilVossebelt/Deplyd/actions/runs/46766625684"
+    }
+  ],
+  "changes": [
+    {
+      "label": "DEPLOY",
+      "author": "Bertil Vossebelt",
+      "id": "92e68d1",
+      "title": "fix(docs): updated gif path",
+      "commit": "92e68d1",
+      "url": "https://github.com/BertilVossebelt/Deplyd/commit/92e68d1",
+      "reverted": false
+    }
+  ]
+}
+```
+
+#### Targets
+
+Each entry in `targets` is one [target](concepts.md#target): which commit it runs,
+which run deployed it, and how sure Deplyd is about it. Here the docs site is the only target, called `DEPLOY` after the
+job in its workflow.
+
+| Field    | Description                                               |
+|----------|-----------------------------------------------------------|
+| `label`  | the name of the target                                    |
+| `commit` | the commit the target runs                                |
+| `state`  | how sure Deplyd is: `verified`, `deplyd` or `uncertain`   |
+| `runUrl` | the deploy run that put the commit there                  |
+
+`state` is the field to check first. It is the [state](concepts.md#state) of the
+target, in lowercase.
+
+<details markdown>
+<summary>All target fields</summary>
+
+| Field          | Description                                                           |
+|----------------|-----------------------------------------------------------------------|
+| `label`        | the name of the target                                                |
+| `environment`  | the environment of the target                                         |
+| `commit`       | the commit the target runs                                            |
+| `state`        | `verified`, `deplyd` or `uncertain`                                   |
+| `exactCommit`  | `false` when the commit is a guess, or two sources disagree           |
+| `commitSource` | where the commit came from, like `the run's own ref` or `the run log` |
+| `corroborated` | `true` when a deployment record names the same commit                 |
+| `scope`        | the paths the target covers; empty means everything                   |
+| `skipped`      | steps the deploy run skipped                                          |
+| `failedSteps`  | steps that failed in a job that still succeeded                       |
+| `runId`        | the id of the deploy run                                              |
+| `runUrl`       | the link to the deploy run                                            |
+| `concerns`     | newer runs that are queued, running or failed, each with `runId` and `state` |
+| `server`       | what the `verify` endpoint said, absent without `verify`              |
+
+</details>
+
+#### Changes
+
+`changes` lists your changes that are live, newest first. A change is a pull request,
+or a commit pushed without one. When a change is live on several targets, it is
+listed once per target.
+
+| Field      | Description                                                    |
+|------------|----------------------------------------------------------------|
+| `label`    | the target the change is live on                               |
+| `id`       | `PR #412`, or the short sha of a commit without a pull request |
+| `title`    | the title of the pull request or commit                        |
+| `author`   | who made the change                                            |
+| `commit`   | the commit of the change                                       |
+| `url`      | the link to the pull request, or to the commit                 |
+| `reverted` | `true` when a later commit undid the change                    |
+
+### Verdict
+
+`deplyd status pr 412 --json` and `deplyd status commit <ref> --json` answer one
+question: is this change deployed? The answer is in `change`. The document also has
+the same `targets` list as the status document, which this real run of
+`deplyd status commit 92e68d1 --json` leaves out:
+
+```json
+{
+  "change": {
+    "kind": "commit",
+    "title": "fix(docs): updated gif path",
+    "commit": "92e68d16d4eae0c9357dae18276b59629a2187fc",
+    "environment": "github-pages",
+    "status": "deplyd",
+    "uncertain": false,
+    "targets": [
+      {
+        "label": "DEPLOY",
+        "deployedCommit": "208c22f42c26d5261fe6a8d84d3fb9406786b71e",
+        "status": "deplyd",
+        "uncertain": false
+      }
+    ]
+  }
+}
+```
+
+#### Change
+
+`status` and `uncertain` together are the verdict, and hold the same answer as the
+exit code. `status` says what happened to the change. `uncertain` is `true` when
+Deplyd doubts the evidence on one of the targets.
+
+| Field         | Description                                                |
+|---------------|------------------------------------------------------------|
+| `kind`        | `pullRequest` or `commit`                                  |
+| `number`      | the pull request number, absent for a commit               |
+| `title`       | the title of the pull request or commit                    |
+| `commit`      | the merge commit of the pull request, or the commit itself |
+| `environment` | the environment Deplyd checked                             |
+| `status`      | what happened to the change, see below                     |
+| `uncertain`   | `true` when a target that covers the change is `UNCERTAIN` |
+| `targets`     | one verdict per target that covers the change              |
+
+`status` is one of the verdicts in [Verdicts](verdicts.md#all-verdicts), in its JSON
+form. [Exit codes](#exit-codes) lists the exit code of each.
+
+#### Per target
+
+A pull request can touch the API and the website at once. Each of those targets
+deploys on its own, so `change.targets` gives a verdict per target. Only targets that
+cover a file of the change are listed.
+
+| Field            | Description                                            |
+|------------------|--------------------------------------------------------|
+| `label`          | the name of the target                                 |
+| `deployedCommit` | the commit the target runs                             |
+| `status`         | `deplyd`, `deplyd-as-copy`, `not-deplyd` or `reverted` |
+| `uncertain`      | `true` when the target is `UNCERTAIN`                  |
+
+[Verdicts](verdicts.md#all-verdicts) explains each `status`, including
+`deplyd-as-copy`.
+
+<details markdown>
+<summary>All per-target fields</summary>
+
+| Field          | Description                                                                 |
+|----------------|-----------------------------------------------------------------------------|
+| `verified`     | `true` when the server confirmed it runs `deployedCommit`                   |
+| `copy`         | for `deplyd-as-copy`: the copy's `commit`, `subject`, and `how` it was found |
+| `reverts`      | the commits that undid the change, each with `commit` and `subject`         |
+| `changedAfter` | later commits that touched the same files, each with `commit` and `subject` |
+| `wasLive`      | the earlier deploy that had the change, when the current one lacks it       |
+
+</details>
 
 [< README](../README.md)
