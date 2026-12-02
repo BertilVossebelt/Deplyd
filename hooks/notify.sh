@@ -1,15 +1,15 @@
 #!/bin/sh
 # A deplyd hook: one desktop notification per event.
 #
-#   deplyd hooks add ./example-hooks/notify.sh
+#   deplyd hooks add ./hooks/notify.sh
 #   deplyd hooks test
 #
 # macOS goes through osascript into Notification Center; Linux through
 # notify-send into whatever notification daemon the desktop runs. Both leave
 # something you can look at later rather than a dialog you have to dismiss.
 #
-# Deplyd hands a hook one JSON event on stdin and nothing else. Copy this and
-# change it; it is meant to be a starting point, not a dependency.
+# Deplyd hands a hook one JSON event on stdin and nothing else. Use this as it
+# is, or copy it and change it to your needs.
 
 set -eu
 

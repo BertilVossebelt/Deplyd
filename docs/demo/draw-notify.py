@@ -4,7 +4,7 @@ A real toast cannot be screenshotted cleanly - Windows rounds the corners and th
 desktop shows through them - so this redraws one. Every measurement below was
 taken off a capture of a real toast (notify-capture.png): card and border colour,
 text rows, text brightness, and the positions of the overflow dots and close
-cross. The wording is what example-hooks/notify.ps1 produces for a changeLive
+cross. The wording is what hooks/notify.ps1 produces for a changeLive
 event; the app icon is the real one, cropped from that capture.
 """
 from PIL import Image, ImageDraw, ImageFont

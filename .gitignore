@@ -8,3 +8,9 @@
 
 # Written by the release workflow, never committed.
 notes.md
+
+# Built by Zensical, published by the docs workflow.
+/site/
+/.docs-build/
+/.cache/
+__pycache__/

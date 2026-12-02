@@ -1747,7 +1747,7 @@ fn stop_for_context(error: &ContextError) -> ! {
                 path.display().to_string(),
                 reason.clone(),
                 "Ignoring it would drop the corrections it exists to hold, so deplyd stops.".into(),
-                "Fix the JSON, or delete the file to go back to what detection finds.".into(),
+                "Fix the JSON, or delete the file to go back to what auto-configuration finds.".into(),
             ],
         ),
         ContextError::BadDeployPattern { pattern, reason } => render::stop(
@@ -2801,10 +2801,9 @@ fn show_self_check() {
     let booted = deplyd_core::startup::all();
     match deplyd_core::startup::os_location() {
         Ok(_) if !booted.is_empty() => {
-            println!(
-                "  and at login, boot  {} entry, each where you asked:",
-                booted.len()
-            );
+            let count = booted.len();
+            let plural = if count == 1 { "entry" } else { "entries" };
+            println!("  and at login, boot  {count} {plural}, each where you asked:");
             for entry in &booted {
                 println!("                      {}", entry.os_file);
             }

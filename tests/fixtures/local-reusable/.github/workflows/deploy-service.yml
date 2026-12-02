@@ -1,0 +1,22 @@
+name: Deploy service
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+      environment:
+        type: string
+        required: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - run: kubectl apply -f k8s/

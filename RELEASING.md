@@ -8,8 +8,32 @@ merge, and the release goes out. Merge anything else and nothing happens.
 +version = "0.2.2"
 ```
 
-There is nothing else to do. No tag to push, no workflow to start, no release to
-write. Deciding the number is the only judgement involved.
+The same pull request adds the release to `docs/release-notes.md`. Beyond that there
+is nothing to do. No tag to push, no workflow to start, no GitHub release to write.
+
+## Release notes
+
+`docs/release-notes.md` is written by hand. GitHub's generated notes only list the pull
+requests, so they cannot replace it.
+
+Add a block at the top for the new version, and remove `open` from the block below it,
+so only the newest release is open:
+
+```markdown
+<details markdown open>
+<summary>0.10.2 · 2026-12-03</summary>
+
+**Fixed**
+
+- One line per change a user notices.
+
+</details>
+```
+
+Group the lines under **Added**, **Changed** and **Fixed**, and leave out empty
+groups. List only what a user notices: commands, options, settings, output and bug
+fixes. Leave out docs, CI, tests, refactors and dependency bumps. Use the date the
+release is merged, which is the date it goes out.
 
 ## What runs
 

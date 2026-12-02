@@ -112,9 +112,13 @@ pub fn run(context: &Context, repo: &Repo, force: bool) {
     } else if context.override_location.shared {
         println!("{WARN}  It is in your working tree, though git is not tracking it.{WARN:#}");
         println!();
-        println!("{DIM}  It holds what detection found, so it changes nothing on its own.{DIM:#}");
+        println!(
+            "{DIM}  It holds what auto-configuration found, so it changes nothing on its own.{DIM:#}"
+        );
     } else {
-        println!("{DIM}  It holds what detection found, so it changes nothing on its own.{DIM:#}");
+        println!(
+            "{DIM}  It holds what auto-configuration found, so it changes nothing on its own.{DIM:#}"
+        );
     }
 
     println!("{DIM}  Edit the lines that are wrong, then run deplyd config to check.{DIM:#}");

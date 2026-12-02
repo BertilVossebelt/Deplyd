@@ -1,4 +1,4 @@
-//! Printing. The only place that writes to a terminal; nothing here decides.
+//! Printing the reports, verdicts and watch events. Nothing here decides.
 
 use std::io::Write;
 
@@ -839,6 +839,7 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
                     gap = verdict + 2
                 );
             }
+            partly_reverted(entry, width, verdict + 2);
         }
         TargetStatus::Reverted => {
             println!(
@@ -861,8 +862,14 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
             // The caveat is yellow though the verdict is green: uncertainty never
             // takes the colour reserved for a bad answer.
             if entry.uncertain {
+                // A partial revert is explained on the lines below, not in the target's block.
+                let pointer = if entry.reverts.is_empty() {
+                    "see UNCERTAIN above"
+                } else {
+                    "see below"
+                };
                 println!(
-                    "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked}{WARN}  {} see UNCERTAIN above{WARN:#}",
+                    "  {BOLD}{:<width$}{BOLD:#}  {OK}{} {:<verdict$}{OK:#} in {linked}{WARN}  {} {pointer}{WARN:#}",
                     label,
                     mark.ok,
                     deployed_word(entry),
@@ -876,6 +883,7 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
                     deployed_word(entry)
                 );
             }
+            partly_reverted(entry, width, verdict + 2);
 
             for (index, later) in entry.changed_after.iter().enumerate() {
                 let heading = if index == 0 { "changed after" } else { "" };
@@ -895,6 +903,22 @@ fn pull_request_target(entry: &PullRequestTargetReport, width: usize, web: &WebB
                 );
             }
         }
+    }
+}
+
+/// A line for each revert that undid only some of the change's files in the target.
+fn partly_reverted(entry: &PullRequestTargetReport, width: usize, gap: usize) {
+    let mark = term::glyphs();
+    for revert in &entry.reverts {
+        let used = 2 + width + 2 + gap + 22 + revert.commit.len() + 2;
+        println!(
+            "  {:<width$}  {:<gap$} {WARN}{} partly reverted by {}  {}{WARN:#}",
+            "",
+            "",
+            mark.warn,
+            term::clean(&revert.commit),
+            term::fit(&revert.subject, used)
+        );
     }
 }
 
@@ -1055,7 +1079,7 @@ pub fn config(context: &Context) {
     };
 
     println!();
-    println!("{ACCENT}Detection{ACCENT:#}");
+    println!("{ACCENT}Auto-configuration{ACCENT:#}");
     println!("  {:<ROW$} {commit_source}", "commit from");
     println!(
         "  {:<ROW$} {}",

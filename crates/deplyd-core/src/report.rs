@@ -269,6 +269,8 @@ impl Status {
                 .into_iter()
                 .filter(|entry| entry.when >= since)
                 .collect();
+            // Hidden rows must not count toward a full page.
+            let grouped = hide_sync_pull_requests(grouped, sync_branches, github, cache);
             let whole = window == all.len();
             if whole || grouped.len() >= wanted {
                 self.partial = !whole;

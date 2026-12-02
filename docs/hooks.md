@@ -1,39 +1,151 @@
-# Hooks
+# Set up hooks
 
-A watcher can kick your own scripts when something happens. Register them once;
-each one gets every event as a single JSON object on stdin.
+A hook is your own script that a watch runs when something happens. For example when
+a deploy starts, succeeds or fails, or when a change goes live. Use hooks to send a
+desktop notification, post in Slack, or start anything else that should follow a
+deploy.
+
+Hooks run during [`deplyd watch`](watching.md), in the foreground and in the
+background. `status` never runs them.
+
+## Register a script
+
+A hook gets each event as one JSON object on stdin. [Hook events](hook-events.md) lists
+what an event holds.
+
+Register the script once. Every watch on this machine then runs it, including watches
+that were already running.
 
 ```bash
-deplyd hooks add ./notify.sh   # register
-deplyd list hooks              # list them
-deplyd hooks test              # kick them all with a made-up event
-deplyd hooks remove ./notify.sh
+deplyd hooks add ./notify.sh      # register
+deplyd list hooks                 # list them
+deplyd hooks test                 # run them all with a made-up event
+deplyd hooks remove ./notify.sh   # remove
 ```
 
-| Field         | Description                                                            |
-|---------------|------------------------------------------------------------------------|
-| `kind`        | `deploy.started`, `deploy.succeeded`, `deploy.failed` or `change.live` |
-| `environment` | which environment the watcher looks at, absent when there is none      |
-| `label`       | which target it concerns                                               |
-| `id`          | a run id, a pull request number, or a short sha                        |
-| `title`       | the run's or the change's title                                        |
-| `url`         | link to the run or the change                                          |
-| `author`      | who wrote the change, absent for a deploy                              |
-| `actor`       | who started the deploy run, absent for a change                        |
-| `finishedAt`  | when the deploy finished, absent while it runs and for a change        |
-| `targets`     | `deploy.succeeded` only: the changes it shipped, shaped as `status run --json` |
+`deplyd hooks test` sends a made-up `deploy.succeeded` event, so you can try a script
+without waiting for a deploy.
 
-[example-hooks/](../example-hooks/) has working examples to copy:
+A hook times out after 30 seconds. A hook that fails is reported, and the watch
+continues.
 
-| Script                     | Description                                           |
-|----------------------------|-------------------------------------------------------|
-| `notify.ps1`, `notify.sh`  | a desktop notification on Windows, macOS or Linux     |
-| `slack.ps1`, `slack.sh`    | a Slack message per deploy, with the changes it shipped |
+> [!NOTE]
+> **Why stdin, and no shell?**
+> Nothing in an event, like a pull request title, can become a command. And other
+> processes on the machine can see arguments and environment variables, but not
+> stdin. A hook that hangs is stopped after 30 seconds, with everything it started,
+> because a watch that stops watching is worse than a hook that does not finish.
 
-[example-hooks/README.md](../example-hooks/README.md) explains how to set them up,
-including the Slack app.
+## The included hooks
 
-A hook times out after 30 seconds. One that fails is reported and the
-watch carries on. Running watchers pick up hooks you add or remove later.
+Deplyd comes with four hooks in [hooks/](../hooks/). You can use them as they are, or
+copy one and change it to your needs.
+
+| Script                    | Description                                             |
+|---------------------------|---------------------------------------------------------|
+| `notify.ps1`, `notify.sh` | a desktop notification on Windows, macOS or Linux       |
+| `slack.ps1`, `slack.sh`   | a Slack message per deploy, with the changes it shipped |
+
+The installers do not install them, so download the one you want first. On macOS and
+Linux a `.sh` hook runs as itself, so it has to be executable.
+
+**macOS and Linux**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BertilVossebelt/Deplyd/main/hooks/notify.sh -o ~/notify.sh
+chmod +x ~/notify.sh
+```
+
+**Windows**
+
+```powershell
+irm https://raw.githubusercontent.com/BertilVossebelt/Deplyd/main/hooks/notify.ps1 -OutFile $HOME\notify.ps1
+```
+
+### Desktop notifications
+
+`notify.ps1` shows a Windows notification. `notify.sh` uses macOS Notification Center,
+or the notification daemon on Linux. Register the script, try it, and start a watch:
+
+```bash
+deplyd hooks add ~/notify.sh    # or notify.ps1 on Windows
+deplyd hooks test
+deplyd watch --background
+```
+
+Both scripts exit with an error when they cannot reach a notifier. So
+`deplyd hooks test` tells you right away, instead of a watcher failing later.
+`notify.sh` uses `jq` when it is installed, and works without it.
+
+### Slack
+
+`slack.ps1` and `slack.sh` post one message per finished deploy, with the changes it
+shipped. The changes are grouped by the scope of their conventional commit title, so
+`fix(billing): ...` lands under Billing. Titles without a scope go under Misc. When no
+title has a scope, the changes are a plain list. Deploys that start and single changes
+that go live are not posted. `slack.sh` needs `jq` and `curl`.
+
+**1. Create a Slack app.** At [api.slack.com/apps](https://api.slack.com/apps), choose
+**Create New App**, then **Paste a manifest**, and pick your workspace:
+
+```json
+{
+  "display_information": {
+    "name": "Deplyd",
+    "description": "Posts each deploy with what it brought."
+  },
+  "features": {
+    "app_home": {
+      "messages_tab_enabled": true,
+      "messages_tab_read_only_enabled": true
+    },
+    "bot_user": { "display_name": "Deplyd", "always_online": true }
+  },
+  "oauth_config": { "scopes": { "bot": ["chat:write", "im:write"] } }
+}
+```
+
+Install the app to the workspace. Its token, starting with `xoxb-`, is under
+**OAuth & Permissions** as the **Bot User OAuth Token**.
+
+**2. Choose where it posts.** Set the token and at least one place to post. You can
+set both places.
+
+| Variable          | Description                                                          |
+|-------------------|----------------------------------------------------------------------|
+| `SLACK_BOT_TOKEN` | the app's bot token                                                  |
+| `SLACK_CHANNEL`   | a channel ID, from the channel's **About** tab. Run `/invite @Deplyd` in that channel first |
+| `SLACK_USERS`     | member IDs, comma-separated. Each person gets the message in their DM with the app |
+
+An incoming webhook in `SLACK_WEBHOOK_URL` works too, without the app's token. It
+posts to the one channel it was made for.
+
+**3. Run it.** On Windows, set the variables for your account, so a background
+watcher sees them too:
+
+```powershell
+[Environment]::SetEnvironmentVariable('SLACK_BOT_TOKEN', 'xoxb-...', 'User')
+[Environment]::SetEnvironmentVariable('SLACK_CHANNEL', 'C0123456789', 'User')
+deplyd hooks add $HOME\slack.ps1
+deplyd hooks test
+deplyd watch --background --anyone --environment staging
+```
+
+Open a new terminal after you set them, because a running terminal keeps the old
+environment. On macOS and Linux, export the variables in your shell profile and use
+`slack.sh`.
+
+A watcher keeps the environment it started with. After you change the token or the
+channel, run `deplyd watch restart` so the watcher sees the new values.
+
+On a server, use `--at-boot` instead of `--background`. The watcher then comes back
+when the machine restarts, whether anyone logs in or not. See
+[At boot](watching.md#at-boot).
+
+## Write your own
+
+Any script or program can be a hook. It gets one event as JSON on stdin.
+[Hook events](hook-events.md) lists what an event holds, and the included hooks show
+how to read it. The tutorial [Write your first hook](write-a-hook.md) builds one step by step.
 
 [< README](../README.md)

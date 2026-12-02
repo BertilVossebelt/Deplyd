@@ -26,8 +26,12 @@ fn parse_lines(output: &crate::repo::Output) -> Vec<CommitLine> {
 
 /// Commits between the two that undo it and are still in effect at `deployed`.
 pub fn find_revert(repo: &Repo, commit: &str, deployed: &str) -> Vec<CommitLine> {
+    let mut reverts = find_direct_reverts(repo, commit, deployed);
+    if reverts.is_empty() {
+        reverts = find_merge_reverts(repo, commit, deployed);
+    }
     // A revert that was itself reverted put the change back.
-    find_direct_reverts(repo, commit, deployed)
+    reverts
         .into_iter()
         .filter(|revert| find_revert(repo, &revert.sha, deployed).is_empty())
         .collect()
@@ -87,6 +91,109 @@ fn find_direct_reverts(repo: &Repo, commit: &str, deployed: &str) -> Vec<CommitL
         .into_iter()
         .filter(|line| reverts_subject(&line.subject, &quoted))
         .collect()
+}
+
+/// Commits between the two that undo a merge that brought it in. `git revert -m 1`
+/// names the merge, not the commits the merged branch held.
+fn find_merge_reverts(repo: &Repo, commit: &str, deployed: &str) -> Vec<CommitLine> {
+    let range = format!("{commit}..{deployed}");
+    let output = match repo.run(
+        Verb::Log,
+        &[
+            &range,
+            "--format=%x1e%h%x09%s%n%b",
+            "--fixed-strings",
+            "--grep=This reverts commit",
+        ],
+    ) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return Vec::new();
+        }
+    };
+
+    // Each revert, with the commits it names.
+    let mut reverts: Vec<(CommitLine, Vec<String>)> = Vec::new();
+    for record in output.stdout.split('\x1e') {
+        let Some((head, body)) = record.split_once('\n') else {
+            continue;
+        };
+        let Some((sha, subject)) = head.split_once('\t') else {
+            continue;
+        };
+        let line = CommitLine {
+            sha: sha.trim().to_string(),
+            subject: subject.trim().to_string(),
+        };
+        reverts.push((line, body.lines().filter_map(reverted_sha).collect()));
+    }
+
+    let named: Vec<String> = reverts
+        .iter()
+        .flat_map(|(_, shas)| shas.iter().cloned())
+        .collect();
+    let bringing_merges: Vec<String> = merges_among(repo, &named)
+        .into_iter()
+        .filter(|(merge, first_parent)| {
+            repo.is_ancestor(commit, merge) && !repo.is_ancestor(commit, first_parent)
+        })
+        .map(|(merge, _)| merge)
+        .collect();
+
+    reverts
+        .into_iter()
+        .filter(|(_, shas)| {
+            shas.iter().any(|sha| {
+                bringing_merges
+                    .iter()
+                    .any(|merge| merge.starts_with(sha.as_str()))
+            })
+        })
+        .map(|(line, _)| line)
+        .collect()
+}
+
+/// The merges among the commits, each with its first parent. Commits missing
+/// from the clone are left out, as a hand-written revert may name anything.
+fn merges_among(repo: &Repo, shas: &[String]) -> Vec<(String, String)> {
+    if shas.is_empty() {
+        return Vec::new();
+    }
+    let mut args = vec![
+        "--no-walk",
+        "--min-parents=2",
+        "--parents",
+        "--ignore-missing",
+    ];
+    args.extend(shas.iter().map(String::as_str));
+    let output = match repo.run(Verb::RevList, &args) {
+        Ok(output) if output.ok => output,
+        _ => {
+            repo.note_missed_read();
+            return Vec::new();
+        }
+    };
+    output
+        .lines()
+        .into_iter()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            Some((parts.next()?.to_string(), parts.next()?.to_string()))
+        })
+        .collect()
+}
+
+/// The commits a merge brought in: reachable from it, not from its first parent.
+fn commits_brought_in(repo: &Repo, merge: &str, first_parent: &str) -> Vec<String> {
+    let range = format!("{first_parent}..{merge}");
+    match repo.run(Verb::RevList, &[&range]) {
+        Ok(output) if output.ok => output.lines().into_iter().map(str::to_string).collect(),
+        _ => {
+            repo.note_missed_read();
+            Vec::new()
+        }
+    }
 }
 
 /// The subject git and GitHub give a revert: `Revert "<subject>"`, which GitHub
@@ -194,8 +301,7 @@ pub fn find_copy(repo: &Repo, commit: &str, deployed: &str) -> Option<Copy> {
         && let Ok(output) = repo.run(
             Verb::Log,
             &[
-                deployed,
-                "--max-count=5",
+                &format!("{commit}..{deployed}"),
                 "--format=%h%x09%s",
                 "--fixed-strings",
                 &format!("--grep={subject}"),
@@ -227,7 +333,6 @@ pub fn reverted_commits(repo: &Repo, deployed: &str) -> Vec<String> {
         Verb::Log,
         &[
             deployed,
-            "--max-count=500",
             "--format=%x1e%H%n%b",
             "--fixed-strings",
             "--grep=This reverts commit",
@@ -255,6 +360,17 @@ pub fn reverted_commits(repo: &Repo, deployed: &str) -> Vec<String> {
     for (revert, sha) in &undone {
         if is_in_effect(revert, &undone) && !found.contains(sha) {
             found.push(sha.clone());
+        }
+    }
+
+    // A reverted merge undid every commit it brought in.
+    let mut brought_in = Vec::new();
+    for (merge, first_parent) in merges_among(repo, &found) {
+        brought_in.extend(commits_brought_in(repo, &merge, &first_parent));
+    }
+    for sha in brought_in {
+        if !found.contains(&sha) {
+            found.push(sha);
         }
     }
     found

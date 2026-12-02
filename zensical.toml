@@ -1,0 +1,131 @@
+[project]
+site_name = "Deplyd"
+site_description = "Know whether your changes are actually deployed."
+site_url = "https://bertilvossebelt.github.io/Deplyd/"
+repo_url = "https://github.com/BertilVossebelt/Deplyd"
+repo_name = "BertilVossebelt/Deplyd"
+
+# Written by .github/docs/prepare.py from docs/ and the README.
+docs_dir = ".docs-build"
+extra_css = ["stylesheets/extra.css"]
+extra_javascript = ["javascripts/nav.js"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Release notes" = "release-notes.md" },
+  { "Tutorials" = [
+    { "Overview" = "tutorials.md" },
+    { "Getting started" = "getting-started.md" },
+    { "Follow a change to production" = "follow-a-change.md" },
+    { "Fix a wrong report" = "fix-a-wrong-report.md" },
+    { "Write your first hook" = "write-a-hook.md" },
+  ] },
+  { "How-to guides" = [
+    { "Overview" = "how-to.md" },
+    { "Set up" = [
+      { "Install" = "install.md" },
+      { "Correct the configuration" = "correct-configuration.md" },
+      { "Verify against your server" = "verify.md" },
+    ] },
+    { "Daily use" = [
+      { "Watch deploys" = "watching.md" },
+      { "Find what a deploy shipped" = "find-what-shipped.md" },
+    ] },
+    { "Problems" = [
+      { "Troubleshoot" = "troubleshoot.md" },
+    ] },
+    { "Automation" = [
+      { "Set up hooks" = "hooks.md" },
+      { "Wait for a deploy in CI" = "ci.md" },
+    ] },
+    { "Work on Deplyd" = [
+      { "Develop Deplyd" = "development.md" },
+    ] },
+  ] },
+  { "Reference" = [
+    { "Overview" = "reference.md" },
+    { "Terms" = [
+      { "Glossary" = "concepts.md" },
+    ] },
+    { "The command line" = [
+      { "Commands" = "commands.md" },
+      { "Output" = "output.md" },
+      { "Exit codes and JSON" = "scripting.md" },
+    ] },
+    { "Files and formats" = [
+      { "Configuration" = "configuration.md" },
+      { "Hook events" = "hook-events.md" },
+      { "Workflow YAML" = "workflow-yaml.md" },
+    ] },
+    { "Limits" = [
+      { "API usage" = "api-usage.md" },
+    ] },
+  ] },
+  { "Explanation" = [
+    { "Overview" = "explanation.md" },
+    { "How Deplyd decides" = [
+      { "Auto-configuration" = "auto-configuration.md" },
+      { "Verdicts" = "verdicts.md" },
+    ] },
+    { "Safety" = [
+      { "Read-only" = "read-only.md" },
+      { "Installers" = "installers.md" },
+    ] },
+    { "Architecture" = [
+      { "Context" = "architecture-context.md" },
+      { "Containers" = "architecture-containers.md" },
+      { "Components" = "architecture-components.md" },
+      { "Verdict engine" = "architecture-verdict-engine.md" },
+      { "Gateway" = "architecture-gateway.md" },
+      { "CLI" = "architecture-cli.md" },
+      { "Tests" = "tests.md" },
+    ] },
+  ] },
+]
+
+[project.theme]
+language = "en"
+logo = "logo/deplyd-icon.svg"
+favicon = "logo/deplyd-icon.png"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.highlight = {}
+
+[project.markdown_extensions.pymdownx.superfences]
+custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
+
+[project.extra]
+generator = false

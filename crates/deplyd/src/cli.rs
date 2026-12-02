@@ -187,7 +187,7 @@ pub enum Command {
         repo: RepoOption,
     },
 
-    /// What detection concluded about this repo
+    /// What auto-configuration concluded about this repo
     #[command(infer_subcommands = true)]
     Config {
         #[command(subcommand)]

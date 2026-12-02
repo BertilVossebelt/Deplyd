@@ -118,9 +118,9 @@ API_DEPLOYED=$(git log --format=%H --grep="Merge pull request #412" -1)
 # A copy of the shipped example hook, the way the README tells you to use it:
 # copy one into your own repo and point deplyd at it.
 mkdir -p hooks
-if [ -f "$SELF_ROOT/example-hooks/notify.ps1" ]; then
-  cp "$SELF_ROOT/example-hooks/notify.ps1" hooks/notify.ps1
-  cp "$SELF_ROOT/example-hooks/notify.sh" hooks/notify.sh 2>/dev/null || true
+if [ -f "$SELF_ROOT/hooks/notify.ps1" ]; then
+  cp "$SELF_ROOT/hooks/notify.ps1" hooks/notify.ps1
+  cp "$SELF_ROOT/hooks/notify.sh" hooks/notify.sh 2>/dev/null || true
 fi
 
 git remote add origin https://github.invalid/Deplyd/widgets.git

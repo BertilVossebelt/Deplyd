@@ -67,6 +67,22 @@ fn ignore_words_are_matched_on_a_tokenised_name() {
     assert!(matched_ignore_words("deploy-api", &ignore).is_empty());
 }
 
+#[test]
+fn an_ignore_entry_of_several_words_matches_the_full_job_name() {
+    let ignore = vec!["build-image".to_string()];
+
+    assert_eq!(
+        matched_ignore_words("build-image", &ignore),
+        vec!["build-image"]
+    );
+    assert_eq!(
+        matched_ignore_words("Build Image (amd64)", &ignore),
+        vec!["build-image"]
+    );
+    assert!(matched_ignore_words("image-build", &ignore).is_empty());
+    assert!(matched_ignore_words("build-web", &ignore).is_empty());
+}
+
 /// A log line as GitHub writes it: an ISO timestamp, then the content.
 fn log_line(content: &str) -> String {
     format!("2026-09-25T10:11:12.1234567Z {content}")

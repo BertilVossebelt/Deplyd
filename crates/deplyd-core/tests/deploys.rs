@@ -157,6 +157,24 @@ fn jobs_that_do_not_parse_are_a_missed_read() {
 }
 
 #[test]
+fn a_run_with_more_jobs_than_one_page_is_read_to_the_last_page() {
+    // A matrix can give a run more jobs than GitHub puts on one page. The deploy
+    // job on the second page must not be missed.
+    let first_page: Vec<StubJob> = (1..=100).map(|id| StubJob::deploy(id, "test")).collect();
+    let second_page = [StubJob::deploy(101, "deploy-api")];
+    let stub = StubGitHub::new()
+        .jobs_page(100, 1, &first_page, 101)
+        .jobs_page(100, 2, &second_page, 101);
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+
+    let jobs = github.jobs(100);
+
+    assert_eq!(jobs.len(), 101);
+    assert!(jobs.iter().any(|job| job.name == "deploy-api"));
+    assert!(!github.missed_a_read());
+}
+
+#[test]
 fn a_log_github_no_longer_has_is_an_answer_not_a_missed_read() {
     let github = GitHub::new(Box::new(StubGitHub::new()), "acme".into(), "widgets".into());
 
@@ -1689,4 +1707,309 @@ fn a_reverted_copy_under_another_subject_stays_deployd_without_doubt() {
     assert!(entry.reverts.is_empty());
     let found = entry.copy.as_ref().expect("a copy");
     assert!(found.commit.is_empty());
+}
+
+#[test]
+fn a_revert_behind_five_hundred_newer_reverts_still_marks_the_change() {
+    let world = World::new("reverted-long-ago", PLAIN_WORKFLOW);
+    let change = world
+        .sandbox
+        .commit("services/api/thing.txt", "new", "feat: a thing (#603)");
+    world.sandbox.revert(&change);
+    // Made-up shas will do: the listing reads what a revert names, not what it undid.
+    let newer: Vec<String> = (1..=500u32)
+        .map(|step| format!("Revert \"chore: step {step}\"\n\nThis reverts commit {step:040x}."))
+        .collect();
+    world.sandbox.empty_commits(&newer);
+    let deployed = world.sandbox.head();
+
+    let reverted = deplyd_core::history::reverted_commits(&world.repo, &deployed);
+    assert!(
+        deplyd_core::history::was_reverted(&world.sandbox.short(&change), &reverted),
+        "an old revert still holds"
+    );
+}
+
+#[test]
+fn a_reverted_copy_is_found_past_newer_commits_quoting_its_subject() {
+    let (world, change) = copy_world("copy-reverted-quoted");
+    let copy = world.sandbox.cherry_pick(&change, false);
+    let revert = world.sandbox.revert(&copy);
+    for part in 1..=5 {
+        world
+            .sandbox
+            .empty_commit(&format!("feat: a thing, part {part}"));
+    }
+    let deployed = world.sandbox.head();
+
+    let report = verdict_at(&world, &change, &deployed);
+    let entry = &report.targets[0];
+    assert_eq!(entry.status, TargetStatus::Reverted);
+    let found = entry.copy.as_ref().expect("the copy is named");
+    assert_eq!(found.commit, world.sandbox.short(&copy));
+    assert_eq!(entry.reverts[0].commit, world.sandbox.short(&revert));
+}
+
+#[test]
+fn a_revert_of_only_some_files_leaves_the_change_deployd_with_doubt() {
+    let world = World::new("reverted-partly", PLAIN_WORKFLOW);
+    world
+        .sandbox
+        .commit("services/api/a.txt", "old", "chore: a");
+    world
+        .sandbox
+        .commit("services/api/b.txt", "old", "chore: b");
+    std::fs::write(world.sandbox.path().join("services/api/a.txt"), "new").expect("write");
+    let change = world
+        .sandbox
+        .commit("services/api/b.txt", "new", "feat: two files");
+    // Undoes a.txt only, under the message git writes for a whole revert.
+    let message = format!("Revert \"feat: two files\"\n\nThis reverts commit {change}.");
+    let revert = world.sandbox.commit("services/api/a.txt", "old", &message);
+
+    let report = verdict_at(&world, &change, &revert);
+    let entry = &report.targets[0];
+    assert_eq!(entry.status, TargetStatus::Deplyd, "b.txt is still live");
+    assert!(entry.uncertain, "a.txt is not");
+    assert_eq!(entry.reverts.len(), 1, "the partial revert is named");
+    assert_eq!(entry.reverts[0].commit, world.sandbox.short(&revert));
+    assert_eq!(report.status, Status::Deplyd);
+    assert_eq!(verdict::exit_code(report.status, report.uncertain), 7);
+
+    // Putting a.txt back puts the whole change back.
+    let restored = world.sandbox.revert(&revert);
+    let report = verdict_at(&world, &change, &restored);
+    let entry = &report.targets[0];
+    assert_eq!(entry.status, TargetStatus::Deplyd);
+    assert!(!entry.uncertain);
+    assert!(entry.reverts.is_empty());
+}
+
+#[test]
+fn a_branch_merged_again_after_its_merge_was_reverted() {
+    let world = World::new("merged-again", PLAIN_WORKFLOW);
+    world.sandbox.branch("feature");
+    world
+        .sandbox
+        .commit("services/api/thing.txt", "new", "feat: a thing");
+    world.sandbox.switch("main");
+    let first = world.sandbox.merge_pull_request(
+        1,
+        "feature",
+        "feat: a thing",
+        "2026-01-02T00:00:00+00:00",
+    );
+    world.sandbox.revert_merge(&first);
+    world.sandbox.switch("feature");
+    world
+        .sandbox
+        .commit("services/api/other.txt", "new", "fix: the thing");
+    world.sandbox.switch("main");
+    let second = world.sandbox.merge_pull_request(
+        2,
+        "feature",
+        "fix: the thing",
+        "2026-01-03T00:00:00+00:00",
+    );
+
+    // git does not bring back what the first merge brought: it counts as merged.
+    assert!(!world.sandbox.path().join("services/api/thing.txt").exists());
+    assert_eq!(verdict_at(&world, &first, &second).status, Status::Reverted);
+    assert_eq!(verdict_at(&world, &second, &second).status, Status::Deplyd);
+}
+
+#[test]
+fn a_change_reverted_on_one_side_of_a_criss_cross_merge_stays_reverted() {
+    let world = World::new("criss-cross", PLAIN_WORKFLOW);
+    world.sandbox.branch("left");
+    let left = world
+        .sandbox
+        .commit("services/api/left.txt", "left", "feat: left");
+    world.sandbox.branch("left-start");
+    world.sandbox.switch("main");
+    world.sandbox.branch("right");
+    let right = world
+        .sandbox
+        .commit("services/api/right.txt", "right", "feat: right");
+
+    // Each side merges the other's first commit, so main has two merge bases.
+    world.sandbox.switch("left");
+    world
+        .sandbox
+        .merge_branch("right", "2026-01-02T00:00:00+00:00");
+    world.sandbox.revert(&right);
+    world.sandbox.switch("right");
+    world
+        .sandbox
+        .merge_branch("left-start", "2026-01-02T00:00:00+00:00");
+    world.sandbox.switch("main");
+    world
+        .sandbox
+        .merge_branch("left", "2026-01-03T00:00:00+00:00");
+    world
+        .sandbox
+        .merge_branch("right", "2026-01-04T00:00:00+00:00");
+    let deployed = world.sandbox.head();
+
+    assert!(!world.sandbox.path().join("services/api/right.txt").exists());
+    let report = verdict_at(&world, &right, &deployed);
+    assert_eq!(report.status, Status::Reverted);
+    assert!(!report.uncertain);
+    let report = verdict_at(&world, &left, &deployed);
+    assert_eq!(report.status, Status::Deplyd);
+    assert!(!report.uncertain);
+}
+
+#[test]
+fn a_commit_whose_merge_was_reverted_is_reverted_after_the_branch_merges_again() {
+    let world = World::new("merged-again-commit", PLAIN_WORKFLOW);
+    world.sandbox.branch("feature");
+    let change = world
+        .sandbox
+        .commit("services/api/thing.txt", "new", "feat: a thing");
+    world.sandbox.switch("main");
+    let first = world.sandbox.merge_pull_request(
+        1,
+        "feature",
+        "feat: a thing",
+        "2026-01-02T00:00:00+00:00",
+    );
+    let revert = world.sandbox.revert_merge(&first);
+    world.sandbox.switch("feature");
+    let fix = world
+        .sandbox
+        .commit("services/api/other.txt", "new", "fix: the thing");
+    world.sandbox.switch("main");
+    let second = world.sandbox.merge_pull_request(
+        2,
+        "feature",
+        "fix: the thing",
+        "2026-01-03T00:00:00+00:00",
+    );
+
+    assert!(!world.sandbox.path().join("services/api/thing.txt").exists());
+    let report = verdict_at(&world, &change, &second);
+    assert_eq!(report.status, Status::Reverted);
+    assert_eq!(
+        report.targets[0].reverts[0].commit,
+        world.sandbox.short(&revert)
+    );
+
+    let reverted = deplyd_core::history::reverted_commits(&world.repo, &second);
+    assert!(deplyd_core::history::was_reverted(
+        &world.sandbox.short(&change),
+        &reverted
+    ));
+    assert!(
+        !deplyd_core::history::was_reverted(&world.sandbox.short(&fix), &reverted),
+        "the second merge brought it in"
+    );
+}
+
+/// Two jobs, each deploying its own directory.
+const TWO_SCOPE_WORKFLOW: &str = "\
+name: Deploy production
+on:
+  push:
+    branches: [main]
+jobs:
+  deploy-api:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ship
+        run: echo ship
+  deploy-web:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    defaults:
+      run:
+        working-directory: services/web
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ship
+        run: echo ship
+";
+
+/// A world with API and WEB, and a change touching a file in each.
+fn two_scope_change(label: &str) -> (World, String) {
+    let world = World::new(label, TWO_SCOPE_WORKFLOW);
+    world
+        .sandbox
+        .commit("services/web/page.txt", "old", "chore: a page");
+    std::fs::write(world.sandbox.path().join("services/api/start.txt"), "new").expect("write");
+    let change = world
+        .sandbox
+        .commit("services/web/page.txt", "new", "feat: both sides");
+    (world, change)
+}
+
+/// The verdict on `change` with API and WEB both deployed from `deployed`.
+fn verdict_on_both(world: &World, change: &str, deployed: &str) -> verdict::PullRequestReport {
+    let stub = StubGitHub::new()
+        .runs(
+            "deploy-production.yml",
+            &[StubRun::success(320, "2026-01-05T00:00:00Z", deployed)],
+        )
+        .jobs(
+            320,
+            &[
+                StubJob::deploy(970, "deploy-api"),
+                StubJob::deploy(971, "deploy-web"),
+            ],
+        );
+
+    let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
+    let context = world.context("production");
+    let runs = runs_for(&github, "deploy-production.yml", false);
+    let set = build_targets(&context, &world.repo, &github, &runs);
+    verdict::commit_report(&context, &world.repo, &set, change)
+}
+
+fn target_named<'a>(
+    report: &'a verdict::PullRequestReport,
+    label: &str,
+) -> &'a verdict::PullRequestTargetReport {
+    report
+        .targets
+        .iter()
+        .find(|entry| entry.label == label)
+        .expect("the target is judged")
+}
+
+#[test]
+fn a_revert_of_the_api_files_reverts_only_the_api_target() {
+    let (world, change) = two_scope_change("reverted-api-only");
+    // Undoes the API file only, under the message git writes for a whole revert.
+    let message = format!("Revert \"feat: both sides\"\n\nThis reverts commit {change}.");
+    let revert = world
+        .sandbox
+        .commit("services/api/start.txt", "one", &message);
+
+    let report = verdict_on_both(&world, &change, &revert);
+    let api = target_named(&report, "API");
+    assert_eq!(api.status, TargetStatus::Reverted);
+    assert_eq!(api.reverts[0].commit, world.sandbox.short(&revert));
+    let web = target_named(&report, "WEB");
+    assert_eq!(web.status, TargetStatus::Deplyd);
+    assert!(!web.uncertain);
+    assert!(web.reverts.is_empty(), "it undid nothing in WEB");
+    assert_eq!(report.status, Status::Reverted);
+}
+
+#[test]
+fn a_full_revert_reverts_every_target() {
+    let (world, change) = two_scope_change("reverted-both");
+    let revert = world.sandbox.revert(&change);
+
+    let report = verdict_on_both(&world, &change, &revert);
+    assert_eq!(target_named(&report, "API").status, TargetStatus::Reverted);
+    assert_eq!(target_named(&report, "WEB").status, TargetStatus::Reverted);
+    assert_eq!(report.status, Status::Reverted);
 }

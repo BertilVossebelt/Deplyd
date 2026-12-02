@@ -1,0 +1,10 @@
+name: Deploy
+description: Ships the site. Deplyd does not open this file.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ inputs.ref }}
+    - run: kubectl apply -f k8s/
+      shell: bash

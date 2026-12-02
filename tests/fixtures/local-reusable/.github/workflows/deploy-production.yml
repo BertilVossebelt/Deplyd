@@ -1,0 +1,14 @@
+name: Deploy production
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or tag to deploy
+        required: true
+jobs:
+  deploy:
+    uses: ./.github/workflows/deploy-service.yml
+    secrets: inherit
+    with:
+      ref: ${{ inputs.ref }}
+      environment: production
