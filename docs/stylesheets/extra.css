@@ -25,6 +25,9 @@
   justify-content: safe center;
   overflow-x: auto;
 }
+.md-typeset p:has(> img[src*="images/diagrams/"]) {
+  text-align: center;
+}
 
 /* A clicked menu link keeps focus, and the theme highlights focus like hover. Keyboard focus keeps it. */
 .md-nav--primary .md-nav__link:focus:not(:focus-visible):not(:hover):not(.md-nav__link--active) {

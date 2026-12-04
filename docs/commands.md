@@ -5,13 +5,14 @@ list what it knows, or manage watchers running in the background.
 
 ## Shorter commands
 
-`dp` is the same binary under a shorter name, so `dp status` works too.
+`dp` is the same binary under a shorter name, so `dp status` works too. The installers
+add `dp`; an install from source with `cargo install` gives only `deplyd`.
 
 You can shorten each word, as long as it stays unambiguous. So with `dp`, commands like
 `dp li env` or even `dp s p 412 -E s` work.
 
-Every command offers only the options it acts on. `deplyd <command> --help` shows the
-short list that applies to that command.
+Every command offers the options it acts on, plus the options its group of commands
+shares, like `--json` on `status` and `watch`. `deplyd <command> --help` lists them for that command.
 
 ## Status
 
@@ -30,7 +31,8 @@ the exit codes.
 ## Watch
 
 `watch` keeps running and prints deploys and changes as they happen. `watch pr` and
-`watch commit` stop once that change is live. [Watching](watching.md) explains
+`watch commit` stop once that change is live, or once the pull request is closed
+without merging. [Watching](watching.md) explains
 watchers in the background, at login and at boot.
 
 ```bash
@@ -100,7 +102,7 @@ deplyd remember <default> reset   # clear that default
 These commands set up, check, update or remove Deplyd itself.
 
 ```bash
-deplyd completions            # shell completion scripts
+deplyd completions bash       # completion script for bash, zsh, fish, powershell or elvish
 deplyd quota                  # remaining GitHub API rate limit
 deplyd check                  # run the read-only self-check
 deplyd update                 # check for a newer release

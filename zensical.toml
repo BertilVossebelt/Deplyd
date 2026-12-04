@@ -50,6 +50,7 @@ nav = [
     { "The command line" = [
       { "Commands" = "commands.md" },
       { "Output" = "output.md" },
+      { "All verdicts" = "all-verdicts.md" },
       { "Exit codes and JSON" = "scripting.md" },
     ] },
     { "Files and formats" = [

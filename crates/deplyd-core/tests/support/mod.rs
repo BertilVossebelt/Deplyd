@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use deplyd_core::gateway::http::{HttpError, Route, Transport};
+use deplyd_core::gateway::github_api_requests::{HttpError, Route, Transport};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -183,6 +183,18 @@ impl Sandbox {
             "origin",
             &format!("https://github.invalid/{slug}.git"),
         ]);
+    }
+
+    /// Adds a remote over file:// holding a copy of the repository as it is now.
+    pub fn add_local_remote(&self, name: &str) {
+        let bare = self.root.join(format!("{name}.git"));
+        let bare_path = bare.to_string_lossy().replace('\\', "/");
+        self.git(&["clone", "-q", "--bare", ".", &bare_path]);
+        self.git(&["remote", "add", name, &format!("file:///{bare_path}")]);
+    }
+
+    pub fn set_config(&self, key: &str, value: &str) {
+        self.git(&["config", key, value]);
     }
 
     /// Points `origin/main` at HEAD, as a fetch would, so there is a default branch.
@@ -444,6 +456,7 @@ impl Transport for SharedStub {
 pub struct StubRun {
     pub id: u64,
     pub created_at: &'static str,
+    pub updated_at: &'static str,
     pub status: &'static str,
     pub conclusion: &'static str,
     pub head_sha: String,
@@ -454,6 +467,7 @@ impl StubRun {
         Self {
             id,
             created_at,
+            updated_at: "",
             status: "completed",
             conclusion: "success",
             head_sha: head_sha.to_string(),
@@ -469,10 +483,17 @@ impl StubRun {
         Self {
             id,
             created_at,
+            updated_at: "",
             status,
             conclusion,
             head_sha: "0".repeat(40),
         }
+    }
+
+    /// When GitHub says the run finished.
+    pub fn finished(mut self, when: &'static str) -> Self {
+        self.updated_at = when;
+        self
     }
 
     fn to_json(&self) -> String {
@@ -482,8 +503,8 @@ impl StubRun {
             format!("\"{}\"", self.conclusion)
         };
         format!(
-            "{{\"id\":{},\"created_at\":\"{}\",\"html_url\":\"https://github.invalid/o/r/actions/runs/{}\",\"status\":\"{}\",\"conclusion\":{conclusion},\"head_sha\":\"{}\"}}",
-            self.id, self.created_at, self.id, self.status, self.head_sha
+            "{{\"id\":{},\"updated_at\":\"{}\",\"created_at\":\"{}\",\"html_url\":\"https://github.invalid/o/r/actions/runs/{}\",\"status\":\"{}\",\"conclusion\":{conclusion},\"head_sha\":\"{}\"}}",
+            self.id, self.updated_at, self.created_at, self.id, self.status, self.head_sha
         )
     }
 }
@@ -634,8 +655,8 @@ impl TempCache {
         self.path.clone()
     }
 
-    pub fn open(&self) -> deplyd_core::cache::Cache {
-        deplyd_core::cache::Cache::at(self.path.clone())
+    pub fn open(&self) -> deplyd_core::github::Cache {
+        deplyd_core::github::Cache::at(self.path.clone())
     }
 
     fn clear(&self) {

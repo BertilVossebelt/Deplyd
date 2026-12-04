@@ -11,10 +11,10 @@ by itself.
 
 ## 1. Write the script
 
-A hook gets each event as one JSON object on stdin. Its output is not shown anywhere,
-so this hook appends a line to `deplyd.log`, next to the script. The line holds the
+A hook gets each event as one JSON object on stdin. Its output is not shown, except
+the first line of its errors when it fails, so this hook appends a line to `deplyd.log`, next to the script. The line holds the
 event's `kind` and `label`. The label is the [target](concepts.md#target) the event
-is about.
+is about, or the workflow file for a run that deployed no known target yet.
 
 Create a folder `hooks` and save the script for your system in it.
 
@@ -40,7 +40,8 @@ $hookEvent = [Console]::In.ReadToEnd() | ConvertFrom-Json
 ## 2. Register the script
 
 Register the script with `deplyd hooks add`. On Windows, use the path to
-`log-event.ps1` instead.
+`log-event.ps1` instead. If PowerShell blocks scripts on your machine, allow them first,
+as [Hooks](hooks.md) explains.
 
 ```output
 $ deplyd hooks add ./hooks/log-event.sh

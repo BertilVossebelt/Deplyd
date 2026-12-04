@@ -69,11 +69,9 @@ guards that enforce this, and `deplyd check` shows the result.
 - Deploys outside of GitHub Actions are seen only through GitHub Deployments. Deplyd cannot
   see a service that records none.
 - Workflows that deploy a branch input or call another workflow need the run log, and
-  GitHub deletes logs after the retention period. Past that the target is `UNCERTAIN`.
+  GitHub deletes logs after the retention period. For a run Deplyd had not read before, it then uses the deployment record or an older run, and the target state is `UNCERTAIN`. When no run of the target can be read, the verdict for that target is `UNKNOWN`.
 - One workflow serving several environments needs its jobs to declare `environment:`.
 - Only github.com. GitHub Enterprise Server is not supported.
-- The repo is read from the `origin` remote. In a fork where `origin` is your fork,
-  the report is about the fork.
 
 ## Development
 

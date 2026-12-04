@@ -7,8 +7,11 @@ they change. [Install](install.md) has the commands and the options.
 
 ## Install
 
-The installers take these steps in this order. Each step that fails stops the install,
-and nothing is installed.
+The installers take these steps in this order. A step up to and including Binary that
+fails stops the install, and only a `gh` the installer already added stays. Most later
+steps stop the install too when they fail, but the binary stays installed. The sign-in
+never stops the install, and neither does the completion on Windows. When you skip the
+sign-in, the installer prints the command to sign in later.
 
 | Step       | Description                                                                 |
 |------------|-----------------------------------------------------------------------------|
@@ -18,7 +21,7 @@ and nothing is installed.
 | Checksum   | compares the archive with the release's `SHA256SUMS`                        |
 | Provenance | runs `gh attestation verify` on the archive                                 |
 | Binary     | puts `deplyd` and `dp` in the install directory                             |
-| PATH       | adds the install directory to your PATH                                     |
+| PATH       | adds the install directory to your PATH. On macOS and Linux, the line in your startup file is written last |
 | Sign-in    | runs `gh auth login` when you are not signed in, after it asks you          |
 | Completion | adds shell completion to your shell's startup file                          |
 
@@ -59,7 +62,7 @@ The installer changes only the files in this table.
 | `deplyd`                 | `~/.local/bin/deplyd`                   | `%LOCALAPPDATA%\Programs\deplyd\deplyd.exe`     |
 | `dp`                     | a symlink to `deplyd`                   | a hard link to `deplyd.exe`                     |
 | PATH                     | a line in your shell's startup file     | your user PATH, not the machine's               |
-| Completion               | a block in your shell's startup file    | a block in your PowerShell profile              |
+| Completion               | a block in your shell's startup file    | a block in your PowerShell profile. An old block in the profile of the current host is removed |
 
 `DEPLYD_INSTALL_DIR` changes the install directory. When the system cannot make the
 link, `dp` is a copy of `deplyd`. When a `dp` from another program is already on your
@@ -72,8 +75,10 @@ completion and prints the command to add it.
 
 The completion block sits between `# >>> deplyd completions >>>` and
 `# <<< deplyd completions <<<`. A new install replaces the block and does not add a
-second one. Before its first change to a startup file, the installer saves a copy of
-that file with `.deplyd-bak` at the end of its name.
+second one. The first time the installer removes lines from a startup file, it saves a
+copy of that file with `.deplyd-bak` at the end of its name. Adding lines makes no
+copy. On macOS and Linux the uninstaller makes that copy too, when there is none
+yet, even when it removes nothing.
 
 ### Running watchers
 
@@ -89,13 +94,14 @@ Windows cannot overwrite a program that is running. So the installer renames the
 
 The uninstaller removes what the installer put there, and nothing else. It stops
 before it removes anything when deplyd is still running, for example as a background
-watcher. Stop the watchers first with `deplyd watch stop`.
+watcher. Stop each watcher first with `deplyd watch stop <id>`. `deplyd list watchers` shows
+the ids.
 
 | Item                     | Result                                                          |
 |--------------------------|-----------------------------------------------------------------|
 | `deplyd`                 | removed                                                         |
 | `dp`                     | removed, but only when it is the link or copy the installer made |
-| Startup entries          | removed. These are what `--at-login` and `--at-boot` wrote      |
+| Startup entries          | removed. These are what `--at-login` and `--at-boot` wrote. A scheduled task needs an elevated shell; without one, the uninstaller says so and leaves it |
 | Completion block         | removed from the startup file or profile                        |
 | PATH                     | the line or the user PATH entry the installer added is removed  |
 | Install directory        | kept on macOS and Linux. On Windows, the default directory is removed when it is empty |

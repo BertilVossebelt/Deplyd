@@ -5,8 +5,8 @@ The docs use a few terms with a fixed meaning. This page explains each one.
 ## Environment
 
 An environment is where a deploy goes, like `production` or `staging`. Deplyd takes
-the names from your workflows. It looks at filenames like `deploy-production.yml`, a
-job's `environment:`, and a choice input named `environment`. A repo without environments
+the names from your workflows, and from GitHub Deployments made outside Actions. It looks at filenames like `deploy-production.yml`, a
+job's `environment:`, and a choice input named `environment`, `env`, `target` or `stage`. A repo without environments
 works too. `--environment` picks one, and `deplyd list environments` lists them.
 
 ## Target
@@ -23,7 +23,8 @@ website. Each target has a [scope](#scope).
 ## Scope
 
 A scope is the paths a target covers, like `services/api`. Deplyd only counts a change
-for a target when the change touches a file inside its scope. A target without a scope
+for a target when the change touches a file inside its scope, or when the change's
+files cannot be read. A target without a scope
 covers everything.
 
 [Auto-configuration](auto-configuration.md#scope) explains how a scope is found.
@@ -37,8 +38,8 @@ out what is deployed. It never asks your servers, unless you set
 
 ## Deployed commit
 
-The deployed commit is the commit a target runs. It comes from the newest successful
-deploy run of that target. Everything that commit contains is live on the target.
+The deployed commit is the commit a target runs. It comes from the successful deploy run of
+that target that finished last, or from an older run when that one cannot be read. Everything that commit contains is live on the target.
 
 ## Change
 
@@ -64,7 +65,7 @@ The state of a target says how sure Deplyd is about its deployed commit:
 
 A verdict is the answer to "is this change deployed?", per target and for the change
 as a whole. `status pr` and `status commit` give one, and exit with a code that matches
-it. [Verdicts](verdicts.md#all-verdicts) lists every verdict, and how Deplyd reaches it.
+it. [All verdicts](all-verdicts.md) lists every verdict, and [Verdicts](verdicts.md#the-verdict) explains how Deplyd reaches it.
 
 ## Watcher
 

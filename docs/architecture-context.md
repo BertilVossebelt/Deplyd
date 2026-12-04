@@ -1,30 +1,15 @@
-# Architecture: context
+# Context
 
 How Deplyd is built, in three pages that zoom in step by step, after the
 [C4 model](https://c4model.com): this page, [containers](architecture-containers.md) and
 [components](architecture-components.md).
 
 This page is the widest view: Deplyd and the systems around it. Deplyd runs on your
-machine, or in a CI job, and reads from those systems. It changes none of them.
+machine, or in a CI job, and reads from those systems. It changes none of them. Only `git fetch` updates the
+remote-tracking refs in your own clone.
 
-```mermaid
-flowchart TD
-    you([You, or a CI job])
-    deplyd["<b>Deplyd</b>"]
-
-    clone[(your git clone)]
-    github[(GitHub API)]
-    gh[(GitHub CLI)]
-    server[(your servers)]
-    hooks[(your hooks)]
-
-    you -->|runs| deplyd
-    deplyd -->|reads| clone
-    deplyd -->|reads| github
-    deplyd -->|token| gh
-    deplyd -->|verify| server
-    deplyd -->|events| hooks
-```
+![Deplyd with the people and systems around it](images/diagrams/context-light.svg#only-light)
+![Deplyd with the people and systems around it](images/diagrams/context-dark.svg#only-dark)
 
 The table says what Deplyd does with each system.
 

@@ -2,7 +2,7 @@
 #
 # Clippy refuses the type and the functions below everywhere. The deplyd-gateway
 # crate opts back in with a narrow, reviewed #[allow], and its
-# tests/guard_source.rs checks that no other crate's src/ carries one. Other ways
+# tests/guard_source_audit.rs checks that no other crate's src/ carries one. Other ways
 # to write a file, such as fs::write, are not refused here.
 disallowed-types = [
     { path = "std::process::Command", reason = "spawn only inside deplyd-gateway" },

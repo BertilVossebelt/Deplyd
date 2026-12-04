@@ -54,7 +54,7 @@ The installers read these environment variables.
 |----------------------|------------------------------------------------------|------------------------------------|
 | `DEPLYD_INSTALL_DIR` | where to put `deplyd` and `dp`                       | `~/.local/bin`, or `%LOCALAPPDATA%\Programs\deplyd` on Windows |
 | `DEPLYD_VERSION`     | a release tag to install                             | the latest release                 |
-| `DEPLYD_YES`         | answer yes to every question, for unattended installs |                                   |
+| `DEPLYD_YES`         | answer yes to every install question, for unattended installs |                                   |
 | `DEPLYD_REMOVE_GH`   | remove the GitHub CLI too, for an unattended uninstall |                                  |
 
 For example, this runs an unattended install.

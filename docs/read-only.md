@@ -51,7 +51,9 @@ The rest of the `deplyd check` output lists where Deplyd writes. That is only on
   `$XDG_CONFIG_HOME/deplyd` or `~/.config/deplyd` elsewhere): settings, watcher
   records and their logs. Deplyd deletes old records and logs of finished watchers.
 - `.deplyd.json` in the repo, but only when you put it there yourself.
-- one file in this machine's startup folder, or a scheduled task, but only when
-  you ask for it with `--at-login` or `--at-boot`.
+- a startup item, but only when you ask for it with `--at-login` or `--at-boot`: a
+  file in the Startup folder or a scheduled task on Windows, a LaunchAgent on macOS,
+  or a systemd user unit and its link on Linux. `--at-boot` on Linux also runs
+  `loginctl enable-linger`.
 
 [< README](../README.md)

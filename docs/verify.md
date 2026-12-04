@@ -45,7 +45,7 @@ The table shows what the target becomes for each answer from the server.
 
 | Server says                  | Target                                      |
 |------------------------------|---------------------------------------------|
-| the deployed commit          | `VERIFIED`                                  |
+| the deployed commit          | `VERIFIED`, unless something else makes it `UNCERTAIN` |
 | another commit               | `UNCERTAIN`                                 |
 | nothing, because it cannot be reached | stays `DEPLYD`, and the report says why |
 

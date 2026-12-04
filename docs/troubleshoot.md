@@ -26,10 +26,10 @@ GitHub. This has several causes, and Deplyd shows the same message for each of t
 | Deplyd reads the wrong workflow       | `deplyd config`, see [Correct the configuration](correct-configuration.md) |
 | The token is not valid                | `deplyd quota`                                            |
 | The token has no access to the repo   | `gh repo view`                                            |
-| `origin` is not a repo on github.com  | `git remote get-url origin`                               |
+| `origin` is not a repo on github.com  | `git remote get-url origin`, or see [The remote](configuration.md#the-remote) |
 
 `deplyd quota` stops with `GitHub said nothing about the allowance` when GitHub does not
-accept the token. `deplyd check` shows where the token came from.
+accept the token. Deplyd takes the token from `GITHUB_TOKEN`, or else from `gh auth token`.
 
 `gh repo view` shows the repo when your sign-in can read it. A token can be valid and
 still have no access to one repo. See [Access](install.md#access) for the access
@@ -73,8 +73,9 @@ This repository has no origin remote, so there is nothing on GitHub to read.
 ```
 
 Deplyd finds the repo on GitHub through the `origin` remote. Add it with
-`git remote add origin <url>`. In a fork, `origin` is often your fork. Deplyd then
-reports on the fork, not on the original repo.
+`git remote add origin <url>`. When you set another remote in `deplyd.remote`, the
+message names that remote, and that remote must exist. See
+[The remote](configuration.md#the-remote).
 
 ## The GitHub CLI is missing or not signed in
 
@@ -88,7 +89,8 @@ gh is installed but not signed in: <message from gh>
 
 Deplyd uses the token of the GitHub CLI when `GITHUB_TOKEN` is not set. Install the
 GitHub CLI, then sign in with `gh auth login`. A terminal that was open before the
-install does not see the new `gh` on its PATH, so open a new terminal.
+install does not see the new `gh` on its PATH, so run `gh auth login` in a new
+terminal. Deplyd itself also looks for `gh` where it is usually installed.
 
 A watcher started at boot cannot always reach the token of the GitHub CLI. See
 [Watching](watching.md#at-boot).
@@ -104,14 +106,19 @@ A watch uses requests on every poll. Poll less often with `--every`, for example
 
 ## Commit missing locally
 
-A change marked `not in your clone` (`commit-missing-locally` in JSON) has a merge
-commit that is not in your local clone. Run `git fetch`, then try again. In CI, clone
-with full history, see [Wait for a deploy in CI](ci.md#set-up-the-job).
+A pull request whose merge commit is not in your local clone is `UNKNOWN`, with the
+reason `the merge commit a1b2c3d is not in this clone: fetch, then run again`.
+`status commit` with a commit that is not in your clone is `UNKNOWN` too. The report
+says `No such commit in this clone. Fetch, then run this again.` Run
+`git fetch`, then try again. In CI, clone with full history, see
+[Wait for a deploy in CI](ci.md#set-up-the-job).
 
 ## Pull request not found
 
-A pull request marked `not found` (`not-found` in JSON) does not exist, or your token
-has no access to it. Check the number, then check access as in
-[No deploy runs found](#no-deploy-runs-found).
+A pull request that does not exist, or that your token has no access to, is `UNKNOWN`.
+The report says `PR #412 : not found.` and `No such pull request, or no access to it.` When the subject of a commit on the
+default branch ends with the number, like `(#412)`, Deplyd judges that
+commit instead, with the reason `found by its subject, as GitHub could not be asked`. Check the number, then
+check access as in [No deploy runs found](#no-deploy-runs-found).
 
 [< README](../README.md)

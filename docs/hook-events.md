@@ -12,7 +12,7 @@ This page lists what an event holds. To register a hook, see
 |--------------------|------------------------------------------|
 | `deploy.started`   | a deploy run for a target started        |
 | `deploy.succeeded` | that deploy run succeeded                |
-| `deploy.failed`    | that deploy run failed                   |
+| `deploy.failed`    | that deploy run ended without success, for example failed, cancelled or timed out |
 | `change.live`      | a change is now live                     |
 
 ## Example
@@ -68,10 +68,10 @@ the kind:
 | Field         | Description                                                                 |
 |---------------|-----------------------------------------------------------------------------|
 | `environment` | the environment the watch looks at, absent when the repo has none           |
-| `label`       | the target the event is about                                               |
+| `label`       | the target the event is about. For a run that deployed no known target yet, such as a queued or failed one, the workflow file, like `deploy.yml`. A run that deployed several targets gives one event, with the first target's label |
 | `id`          | the run id for a deploy, `PR #412` or a short sha for a change              |
-| `title`       | the title of the run or the change                                          |
-| `url`         | the link to the run or the change                                           |
+| `title`       | for a deploy, what happened, like `deploy succeeded`. For a change, its title |
+| `url`         | the link to the run. Empty for `change.live`                                |
 | `author`      | for `change.live`: who made the change                                      |
 | `actor`       | for a deploy: who started the run on GitHub                                 |
 | `finishedAt`  | for a finished deploy: when it finished                                     |
@@ -89,6 +89,6 @@ before it:
 | `commit`         | the commit this deploy shipped                                       |
 | `previousCommit` | the commit deployed before, `null` when that deploy is not among the runs read |
 | `previousRunId`  | the run of the deploy before                                         |
-| `changes`        | the changes between the two commits, `null` without a previous commit. Each has the fields of `changes` in [`status --json`](scripting.md#changes) |
+| `changes`        | the changes between the two commits in the target's scope, `null` without a previous commit. Each has the fields of `changes` in [`status --json`](scripting.md#changes) |
 
 [< README](../README.md)

@@ -4,6 +4,47 @@ The changes in each Deplyd release that affect how you use it, newest first. Dow
 and checksums are on the [GitHub releases page](https://github.com/BertilVossebelt/Deplyd/releases).
 
 <details markdown open>
+<summary>0.12.0 · 2026-12-04</summary>
+
+**Added**
+
+- `git config deplyd.remote upstream` makes Deplyd read and fetch another remote than `origin`, such as the original repo of a fork. See [Configuration](configuration.md#the-remote).
+
+- Every verdict now comes with its reasons, in the report and in a `reasons` field in `--json`. See [All verdicts](all-verdicts.md#reasons).
+
+**Changed**
+
+- The verdicts form one scale: `VERIFIED`, `DEPLYD`, `LIKELY`, `UNCERTAIN`, `UNKNOWN`, `UNLIKELY` and `NOT DEPLYD`, plus `NOT COVERED`. A change gets the lowest verdict of its targets. See [Verdicts](verdicts.md#the-verdict).
+- `REVERTED` and `NOT MERGED` are now `NOT DEPLYD`, with the reason. A pull request that is not found, or whose merge commit is not in your clone, is now `UNKNOWN`.
+- The exit codes changed: `7` is now `LIKELY`, `8` `UNCERTAIN`, `9` `UNLIKELY` and `10` `UNKNOWN`. `4`, `5` and `6` are no longer used. Update scripts that check them. See [Scripting](scripting.md#exit-codes).
+- The `uncertain` and `verified` fields are gone from the verdict in `--json`. `status` and `reasons` hold that now.
+- A copy of a change is now plain `DEPLYD`. The `deplyd-as-copy` status and the `copy` field are gone from `--json`, so update scripts that match on them. See [Scripting](scripting.md#per-target).
+- A newer run or a server on another commit only lowers a verdict when it disagrees with the deployed commit about the change, or when its commit is unknown. A failed step only lowers a verdict when the change is in the deployed commit.
+
+**Fixed**
+
+- A workflow that deploys rarely is no longer skipped when another workflow deploys often. Deplyd now stops reading per workflow.
+- When the newest run of a target cannot be read, the verdict is now `LIKELY` or `UNLIKELY`. It was `DEPLYD` or `NOT DEPLYD` for the run before, without a warning.
+- A target that was left out because it was not deployed in the runs read now makes the verdict `UNLIKELY`, as it can still hold the change.
+- `watch pr` and `watch commit` no longer need an author, so they work on a CI runner without a git `user.name`.
+- A watch now checks for newer queued, running or failed runs on every look, not only the first, so it exits with the same code as `status pr`.
+- A target of which no run could be read, for example because GitHub deleted the logs, is now `UNKNOWN` with the reason. It was reported as not deployed in the runs read. See [All verdicts](all-verdicts.md).
+- `watch pr` on a pull request that was closed without merging now stops at its first look, with `NOT DEPLYD`. See [Watching](watching.md#in-your-terminal).
+- When `--for` runs out while a `watch pr` or `watch commit` waits for the rate limit, it now exits `8`, `UNCERTAIN`. It exited `2`.
+- `status commit` with a commit that is not in your clone now gives `UNKNOWN`, exit code `10`, also with `--json`. It exited `2`.
+- `"ignoreJobs": []` now ignores nothing. Leave the key out to keep the defaults. See [Configuration](configuration.md#keys).
+- `deplyd update` now prints an install command that keeps your install folder, when you chose another one with `DEPLYD_INSTALL_DIR`.
+- A `.ps1` hook that PowerShell's execution policy blocks now says how to allow it. See [Hooks](hooks.md).
+- The text report printed `NOT MERGED` for a pull request that is not merged. It now prints `NOT DEPLYD`, with the reason, like `--json` and the exit code.
+
+- A pull request whose merge commit is gone from the deploy, but whose branch got in through another merge, is now `DEPLYD`. This happens for example after a reset of `staging` to `production`. See [Verdicts](verdicts.md#the-verdict).
+- The report no longer prints the `stopped after` line twice for a target that was rolled back.
+- A revert of another commit with the same subject no longer makes a change count as reverted.
+- A change that was reverted and then cherry-picked again with `-x` is now `DEPLYD`.
+
+</details>
+
+<details markdown>
 <summary>0.11.0 · 2026-12-02</summary>
 
 **Added**

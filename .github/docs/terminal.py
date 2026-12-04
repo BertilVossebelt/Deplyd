@@ -1,10 +1,10 @@
-# Colours the ```output blocks of the docs the way deplyd colours them in a terminal (see term.rs).
+# Colours the ```output blocks of the docs the way deplyd colours them in a terminal (see terminal/colours_and_glyphs.rs).
 import html
 import re
 
 OUTPUT_BLOCK = re.compile(r"^```output\n(.*?)^```$", re.MULTILINE | re.DOTALL)
 DATE = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d")
-STATE = re.compile(r"([+✓]) (DEPLYD|VERIFIED)|(!) (UNCERTAIN)|([x✗]) (NOT DEPLYD|REVERTED|NOT MERGED|NOT COVERED)")
+STATE = re.compile(r"([+✓]) (DEPLYD|VERIFIED)|(!) (UNCERTAIN|LIKELY|UNLIKELY|UNKNOWN|NOT COVERED)|([x✗]) (NOT DEPLYD)")
 CHECK = re.compile(r"\b(PASS|FAIL)\b")
 ENVIRONMENT = re.compile(r"^(.*)  [-·]  (\d+ targets?)$")
 CHANGES = re.compile(r"^(deplyd changes  [-·]  .*?)  (\d+-\d+ of \d+\+?)$")
