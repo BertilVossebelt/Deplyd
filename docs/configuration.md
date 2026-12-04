@@ -6,22 +6,44 @@ Every setting Deplyd reads, in one place. To fix a wrong report step by step, se
 
 ## Settings files
 
-Deplyd reads two settings files. An option on the command line wins over both.
+Deplyd reads two settings files and one git config key. An option on the command
+line wins over all of them.
 
 | File                   | Location                  | Holds                                  |
 |------------------------|---------------------------|----------------------------------------|
 | `.deplyd.json`         | the repo root, committed  | how the repo deploys, shared with everyone who uses it |
 | `deplyd.settings.json` | your config directory     | your own defaults and hooks, for every repo |
 
+When the repo has no `.deplyd.json`, Deplyd reads the same keys from a private file
+in your config directory instead: `overrides/<repo>-<hash>.json`, where the hash comes
+from the path of your clone. `deplyd config init` writes that file, so you can try a
+correction before you share it.
+
 The config directory is `%APPDATA%\deplyd` on Windows, and `$XDG_CONFIG_HOME/deplyd`
 or `~/.config/deplyd` elsewhere. [`deplyd remember`](commands.md#remember) and
 [`deplyd hooks`](hooks.md) write `deplyd.settings.json`, so there is no need to edit
 it by hand.
 
+## The remote
+
+Deplyd finds the repo on GitHub through the `origin` remote, and fetches from it. In a
+fork, `origin` is usually your fork, while the deploys run in the original repo. To
+read the original repo, add it as a remote and set `deplyd.remote` in the git config
+of your clone:
+
+```
+git remote add upstream https://github.com/BertilVossebelt/Deplyd.git
+git config deplyd.remote upstream
+```
+
+The key lives in your clone, not in `.deplyd.json`, because each person can name
+their remotes differently. `git config --unset deplyd.remote` goes back to `origin`.
+
 ## .deplyd.json
 
 `.deplyd.json` sits in the repo root and is committed, so it applies to everyone who
-runs Deplyd in that repo. `deplyd config init` writes a starting point.
+runs Deplyd in that repo. `deplyd config init` writes a starting point to the
+private file, or to `.deplyd.json` when the repo already has one.
 
 ### Keys
 
@@ -33,8 +55,8 @@ first six keys correct.
 | `deployPattern`                 | a deploy workflow not being found, or a non-deploy one being treated as one |
 | `environments`                  | the wrong environment list. Your names replace the detected ones            |
 | `environments.<name>.workflows` | the wrong workflows for an environment. Listed workflows replace the detected ones |
-| `ignoreJobs`                    | a job showing up as a target that should not                                |
-| `targetJobs`                    | a job that should be a target and is not                                    |
+| `ignoreJobs`                    | a job showing up as a target that should not. Your list replaces the defaults, and `[]` ignores nothing |
+| `targetJobs`                    | a job that should be a target, but counts as shipping nothing               |
 | `scopes`                        | which paths a target covers. Each key is a target label from the report     |
 | `syncBranches`                  | a sync between branches, like `main` into `staging`, showing up as a change |
 | `groupMergedCommits`            | each commit of a merged pull request showing up as its own row              |

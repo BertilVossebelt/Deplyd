@@ -14,7 +14,7 @@
 #
 #   $env:DEPLYD_INSTALL_DIR   where to put it
 #   $env:DEPLYD_VERSION       a tag to install, default the latest release
-#   $env:DEPLYD_YES           answer yes to every question, for unattended installs
+#   $env:DEPLYD_YES           answer yes to every install question, for unattended installs
 #   $env:DEPLYD_UNINSTALL     uninstall, for when a switch cannot be passed
 #   $env:DEPLYD_PURGE         with the above, also remove settings and cache
 #   $env:DEPLYD_REMOVE_GH     remove the GitHub CLI too, for an unattended uninstall
@@ -489,17 +489,22 @@ try {
     New-Item -ItemType Directory -Path $installDir -Force | Out-Null
     Remove-SetAside
     $installed = Join-Path $installDir 'deplyd.exe'
+    # Asked before the new binary lands: dp only matches the binary it was made from.
+    $alias = Join-Path $installDir 'dp.exe'
+    $aliasIsOurs = (Test-Path -LiteralPath $alias) -and (Test-Path -LiteralPath $installed) -and
+        ((Get-FileHash $alias -Algorithm SHA256).Hash -eq (Get-FileHash $installed -Algorithm SHA256).Hash)
     $wasRunning = Clear-Way $installed
     Copy-Item $binary $installed -Force
 
     Write-Host "  installed  $installed" -ForegroundColor DarkGray
 
     # A hard link costs no disk and needs no administrator, unlike a symlink.
-    $alias = Join-Path $installDir 'dp.exe'
     $existing = Get-Command dp -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
     if ($existing -and $existing.Source -ne $alias) {
         Write-Host "  dp         taken by $($existing.Source), skipped" -ForegroundColor Yellow
+    } elseif ((Test-Path -LiteralPath $alias) -and -not $aliasIsOurs) {
+        Write-Host "  dp         taken by $alias, skipped" -ForegroundColor Yellow
     } else {
         # A watcher started as dp holds this name rather than deplyd.exe.
         if (Clear-Way $alias) { $wasRunning = $true }

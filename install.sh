@@ -11,7 +11,7 @@
 #
 #   DEPLYD_INSTALL_DIR   where to put it (default ~/.local/bin)
 #   DEPLYD_VERSION       a tag to install (default the latest release)
-#   DEPLYD_YES           answer yes to every question, for unattended installs
+#   DEPLYD_YES           answer yes to every install question, for unattended installs
 #   DEPLYD_REMOVE_GH     remove the GitHub CLI too, for an unattended uninstall
 
 set -eu
@@ -386,6 +386,9 @@ tar -xzf "$WORK/$ARCHIVE" -C "$WORK"
 
 mkdir -p "$INSTALL_DIR"
 was_running=$(running_deplyd)
+# Asked before the new binary lands: a copied dp only matches the old one.
+dp_ours=""
+dp_is_ours && dp_ours=1
 mv "$WORK/deplyd" "$INSTALL_DIR/deplyd"
 chmod +x "$INSTALL_DIR/deplyd"
 
@@ -395,6 +398,8 @@ say "  installed  $INSTALL_DIR/deplyd"
 existing=$(command -v dp 2>/dev/null || true)
 if [ -n "$existing" ] && [ "$existing" != "$INSTALL_DIR/dp" ]; then
     say "  dp         taken by $existing, skipped"
+elif [ -z "$dp_ours" ] && { [ -e "$INSTALL_DIR/dp" ] || [ -L "$INSTALL_DIR/dp" ]; }; then
+    say "  dp         taken by $INSTALL_DIR/dp, skipped"
 else
     rm -f "$INSTALL_DIR/dp"
     ln -s deplyd "$INSTALL_DIR/dp" 2>/dev/null || cp "$INSTALL_DIR/deplyd" "$INSTALL_DIR/dp"

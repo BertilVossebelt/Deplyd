@@ -58,8 +58,8 @@ Auto-configuration counts `build-image` as a target because it uses
 ## 2. Write the configuration to a file
 
 Run `deplyd config init`. It writes what auto-configuration found to a file you can edit, and
-prints where it put the file. The file is outside of your repo, so it changes nothing
-yet. Its `ignoreJobs` list holds the job names auto-configuration already skips:
+prints where it put the file. The file is outside of your repo, and Deplyd reads it from
+now on. Its `ignoreJobs` list holds the job names auto-configuration already skips:
 
 ```json
 {
@@ -82,7 +82,8 @@ yet. Its `ignoreJobs` list holds the job names auto-configuration already skips:
 ## 3. Ignore the job
 
 Add `"build-image"` to the end of `ignoreJobs`, as above. Your list replaces the
-default list, so keep the names that are already there. Every key is optional, so
+default list, so keep the names that are already there. An empty list ignores
+nothing, and leaving the key out keeps the defaults. Every key is optional, so
 remove the other keys that `config init` wrote. The file then looks like the example
 above.
 

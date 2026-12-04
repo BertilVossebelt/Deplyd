@@ -26,8 +26,19 @@ deplyd hooks remove ./notify.sh   # remove
 `deplyd hooks test` sends a made-up `deploy.succeeded` event, so you can try a script
 without waiting for a deploy.
 
-A hook times out after 30 seconds. A hook that fails is reported, and the watch
-continues.
+A hook times out after 30 seconds. A hook that fails is reported, except with `--json`,
+and the watch continues.
+
+On Windows, PowerShell blocks scripts until you allow them, so a `.ps1` hook fails on
+a new machine. Deplyd then reports that the execution policy blocks it. Allow scripts
+for your account once:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+```
+
+`RemoteSigned` is enough for a hook from a cloned repo or one you wrote, because those
+are local files.
 
 > [!NOTE]
 > **Why stdin, and no shell?**

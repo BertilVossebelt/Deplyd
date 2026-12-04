@@ -91,7 +91,7 @@ production  ·  1 target
 PR #2  greet the whole world
   merge      f080d7f
 
-  WEB       ✗ NOT DEPLYD   deployed df6d152
+  WEB       ✗ NOT DEPLYD   not in df6d152
 ```
 
 The verdict is now `NOT DEPLYD`. Production runs commit `df6d152`, and the change is

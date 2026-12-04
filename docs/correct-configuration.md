@@ -102,7 +102,8 @@ production  ·  3 targets
     deployment 8111717504
 ```
 
-Each GitHub environment becomes a target. The part before the dash is the environment
+Each GitHub environment whose newest deployment was made outside GitHub Actions
+becomes a target. The part before the dash is the environment
 and the part after it is the label, so `Production – storefront` shows up as
 `STOREFRONT` under `--environment production`.
 

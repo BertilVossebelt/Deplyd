@@ -1,4 +1,4 @@
-# Architecture: components
+# Components
 
 This page shows the parts of the code. Deplyd is built from three crates:
 
@@ -9,27 +9,11 @@ This page shows the parts of the code. Deplyd is built from three crates:
 - The **gateway** (`deplyd-gateway`) is the only part that runs a process, opens a
   connection or moves a file. It only reads from git and GitHub.
 
-Each part may only use the one after it.
+The CLI uses the verdict engine and the gateway. The verdict engine uses only the
+gateway.
 
-```mermaid
-flowchart TD
-    cli["<b>CLI</b><br/>deplyd"]
-    engine["<b>Verdict engine</b><br/>deplyd-core"]
-    gateway["<b>Gateway</b><br/>deplyd-gateway"]
-
-    git[(git)]
-    github[(GitHub API)]
-    server[(verify endpoint)]
-    gh[(gh CLI)]
-    hooks[(your hooks)]
-
-    cli --> engine --> gateway
-    gateway --> git
-    gateway --> github
-    gateway --> server
-    gateway --> gh
-    gateway --> hooks
-```
+![The CLI, the verdict engine and the gateway, with the systems around them](images/diagrams/components-light.svg#only-light)
+![The CLI, the verdict engine and the gateway, with the systems around them](images/diagrams/components-dark.svg#only-dark)
 
 The CLI prints what the verdict engine returns, or serialises it as JSON. So a script
 and a person get the same answer.
@@ -37,8 +21,8 @@ and a person get the same answer.
 The build makes sure that only the gateway can open a connection, start a process
 or move a file:
 
-- `reqwest` is a dependency of the gateway alone. Code elsewhere that opens a
-  connection does not compile.
+- `reqwest` is a dependency of the gateway alone, so code elsewhere cannot use it to
+  open a connection.
 - `clippy.toml` refuses `std::process::Command`, `fs::remove_file` and `fs::rename`
   outside the gateway. A test checks that no other crate turns the lint off.
 
@@ -49,43 +33,32 @@ See [Read-only](read-only.md) for what the gateway allows and refuses.
 A check is the path one command takes, from its arguments to its answer.
 `deplyd status pr 412` takes all eight steps. Other commands take a part of them.
 
-```mermaid
-flowchart TD
-    subgraph read ["Read"]
-        direction LR
-        selfcheck["1 Self-check<br/><i>CLI</i>"] --> context["2 Context<br/><i>engine</i>"]
-        context --> token["3 Token<br/><i>gateway</i>"] --> runs["4 Runs<br/><i>engine</i>"]
-    end
-    subgraph decide ["Decide"]
-        direction LR
-        targets["5 Targets<br/><i>engine</i>"] --> verify["6 Verify<br/><i>engine</i>"]
-        verify --> verdict["7 Verdict<br/><i>engine</i>"] --> output["8 Output<br/><i>CLI</i>"]
-    end
-    read --> decide
-```
+![The eight steps of a check, across the components](images/diagrams/check-light.svg#only-light)
+![The eight steps of a check, across the components](images/diagrams/check-dark.svg#only-dark)
 
 1. **Self-check.** The CLI first tests the gateway's read-only guards, and refuses
    to start if one is broken.
 2. **Context.** The context is everything a command needs to know about the
    repository: its deploy workflows, their environments, and your corrections from
-   `.deplyd.json`. [`context`](../crates/deplyd-core/src/context.rs) builds it from
+   `.deplyd.json`. [`command_context`](../crates/deplyd-core/src/command_context.rs) builds it from
    the workflow files. For a repository without deploy workflows, Deplyd falls back
    to GitHub Deployments.
 3. **Token.** The gateway takes `GITHUB_TOKEN`, or else asks `gh auth token`.
-4. **Runs.** [`github`](../crates/deplyd-core/src/github.rs) reads the newest runs of
+4. **Runs.** The [`github`](../crates/deplyd-core/src/github/) modules read the newest runs of
    each deploy workflow for the chosen environment. Every request names a fixed
    route in the gateway; the verdict engine never builds a URL.
 5. **Targets.** A target is one deploy job and the commit it deployed.
-   [`targets`](../crates/deplyd-core/src/targets.rs) builds them from the runs. When
-   the run's ref says nothing, it reads the commit from the job's `actions/checkout`
+   The [`targets`](../crates/deplyd-core/src/targets/) modules build them from the runs.
+   When the run's ref says nothing, they read the commit from the job's `actions/checkout`
    log.
-6. **Verify.** [`version`](../crates/deplyd-core/src/version.rs) asks each `verify`
+6. **Verify.** [`ask_server_for_its_commit`](../crates/deplyd-core/src/targets/ask_server_for_its_commit.rs) asks each `verify`
    endpoint which commit it runs, without the GitHub token.
-7. **Verdict.** [`verdict`](../crates/deplyd-core/src/verdict.rs) checks with git if
+7. **Verdict.** The [`verdict`](../crates/deplyd-core/src/verdict/) modules check with git if
    the change is in each target's commit, and
-   [`history`](../crates/deplyd-core/src/history.rs) looks for reverts and copies.
-8. **Output.** [`render`](../crates/deplyd/src/render.rs) prints the verdict, or
-   `--json` serialises it. The exit code comes from the verdict too.
+   [`find_reverts_and_copies`](../crates/deplyd-core/src/git/find_reverts_and_copies.rs) looks for reverts and copies.
+8. **Output.** The command's `print` module, such as
+   [`status/verdict/print`](../crates/deplyd/src/commands/status/verdict/print.rs), prints the
+   verdict, or `--json` serialises it. The exit code comes from the verdict too.
 
 [Verdicts](verdicts.md) explains the rules in steps 5 to 7.
 
@@ -96,20 +69,15 @@ and builds the targets, the same way [a check](#a-check-start-to-end) does. The 
 stores what it saw as a snapshot, and compares the snapshot with the one from the
 look before. Each difference becomes an event, like a deploy that succeeded.
 
-```mermaid
-flowchart LR
-    look["look, and store<br/>a snapshot"] --> compare{"compare with the<br/>last snapshot"}
-    compare -->|events| report["print, and<br/>run hooks"]
-    report --> wait["wait, or exit<br/>when asked to stop"]
-    wait --> look
-```
+![The watch loop](images/diagrams/watch-light.svg#only-light)
+![The watch loop](images/diagrams/watch-dark.svg#only-dark)
 
-- [`watch`](../crates/deplyd-core/src/watch.rs) compares two snapshots and returns
+- [`events_between_looks`](../crates/deplyd-core/src/watching/events_between_looks.rs) compares two snapshots and returns
   events: `deploy.started`, `deploy.succeeded`, `deploy.failed` and `change.live`.
   It does not poll, wait or print, so it is tested without a network or a clock.
 - The CLI owns the loop, the waiting and the pauses for the rate limit.
-- A hook gets each event as JSON on stdin. The gateway runs it directly, never
-  through a shell, and stops it with everything it started when it hangs.
+- A hook gets each event as JSON on stdin. The gateway starts it without a shell command
+  line, and stops it with everything it started when it hangs.
 
 ## Details
 

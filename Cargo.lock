@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "deplyd"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anstream",
  "anstyle",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "deplyd-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "deplyd-gateway",
  "insta",
@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "deplyd-gateway"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "reqwest",
  "serde",

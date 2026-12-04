@@ -1,6 +1,6 @@
 # Watch deploys
 
-`deplyd watch` keeps tabs on your deploys for you. It polls GitHub to catch every
+`deplyd watch` keeps tabs on your deploys for you. It polls GitHub to catch each
 update: a deploy that starts, succeeds or fails, and a change that crosses from pending
 to live. As with `status`, `--environment`, `--author` and `--anyone` narrow down which
 changes the watch reports.
@@ -18,16 +18,20 @@ A watch can run in four ways:
 
 A watch in your terminal shows each update as it happens, until you stop it with
 Ctrl+C. Use it to follow a deploy while you wait for it. `watch pr` and `watch commit`
-stop by themselves once that change is live, so you do not have to stop them.
+stop by themselves once that change is live, so you do not have to stop them. A
+`watch pr` on a pull request that was closed without merging stops at its first look,
+with exit code `3`, `NOT DEPLYD`. An open pull request is waited for.
 
 ```bash
 deplyd watch --anyone --environment production   # every deploy and change in production
-deplyd watch pr 412 --for 2h                      # exits 0 or 1 the moment it is live
+deplyd watch pr 412 --for 2h                      # exits the moment it is live, with its verdict's code
 deplyd watch commit HEAD                          # exits the moment HEAD is live
 deplyd watch --every 5m --json                    # one JSON object per line, per event
 ```
 
-`--for` stops the watch after that long, even when the change is not live yet.
+`--for` stops the watch after that long, even when the change is not live yet. A
+`watch pr` or `watch commit` then exits with the verdict of a last look. When the
+time runs out during a pause for the rate limit, it exits with `8`, `UNCERTAIN`.
 `--every` sets how often it polls GitHub.
 
 ## Background
@@ -57,7 +61,7 @@ time you log in. It implies `--background`.
 ```bash
 deplyd watch --at-login --environment production
 deplyd list watchers            # marks it "at login"
-deplyd watch stop a1b2c3        # stops it and removes the startup item
+deplyd watch stop a1b2c3        # stops it, and turns off the startup item
 deplyd watch start d4e5f6       # start it now, without waiting for the next login
 ```
 

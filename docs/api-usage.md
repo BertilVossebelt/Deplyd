@@ -11,8 +11,9 @@ what each command costs, so you can tell how far a token goes.
 
 Deplyd avoids requests where it can, in two ways.
 
-**Responses that never change** are cached on disk, up to 2,000 per repository. A
-completed run does not change, so what Deplyd reads from it costs a request only once.
+**Facts that cannot change** are cached on disk, up to 2,000 per repository. Examples
+are the commit a finished job checked out, and the branch of a merged pull request.
+The jobs lists are not cached, so each command asks for them again.
 
 > [!NOTE]
 > **Why cache only what cannot change?**
@@ -22,7 +23,8 @@ completed run does not change, so what Deplyd reads from it costs a request only
 
 **ETags.** Requests send the ETag of the previous response. When nothing changed,
 GitHub answers 304 Not Modified, which does not count against the rate limit. A
-`watch` keeps its ETags between polls, so a poll without changes uses no rate limit.
+`watch` keeps its ETags between polls, so a list that did not change costs no rate
+limit. Job logs are not sent with an ETag.
 ETags are not kept between commands, so each `status` costs the full count below.
 
 ## Per command
@@ -30,8 +32,9 @@ ETags are not kept between commands, so each `status` costs the full count below
 Two letters stand for numbers that depend on your repository:
 
 - **W** is the number of deploy workflows the environment reads.
-- **R** is the number of runs read: 15 runs per deploy workflow by default (`--look-back`), until
-  every target is found and three more runs show nothing new.
+- **R** is the number of runs read: 15 runs per deploy workflow by default (`--look-back`). Deplyd
+  stops reading a workflow early once three of its runs in a row show no new target
+  and no target is missing.
 
 The table lists the requests each command makes.
 
@@ -52,15 +55,17 @@ A `git fetch` talks to GitHub over git, not the API, so it does not count agains
 rate limit.
 
 Every `status` and `watch` command can also cost 1 log per deploy job, if its
-workflow deploys an input ref or calls another workflow. The log is cached, so this
-costs a request only once.
+workflow deploys an input ref or calls another workflow. When the log names the
+commit exactly and the run is finished, Deplyd caches that commit, so the log costs a
+request only once. Otherwise it reads the log again on every command.
 
 Some details change R:
 
-- Jobs lists come in batches of 8, so R is rounded up to a multiple of 8.
+- Jobs lists are asked for in batches of 8, so R can be a few more than the runs
+  Deplyd needs.
 - A jobs list holds up to 100 jobs. A run with more jobs costs one more jobs list
   per 100 jobs.
-- `status`, `status pr`, `status commit` and the first poll of a `watch` also read the
+- `status`, `status pr`, `status commit` and every poll of a `watch` also read the
   jobs list of each cancelled run newer than a target.
 - `status pr` and `status commit` read more runs for a target where the change is not
   deployed, to see if it was rolled back.
@@ -83,7 +88,7 @@ These options change the number of requests.
 |------------------------|----------------------------------------------------------------------------|
 | `--environment`        | decides which workflows are read, so W                                     |
 | `--every`              | sets the poll interval, default 60s                                        |
-| `--json` on `status`   | fewer requests: the pending lists are left out                           |
+| `--json` on `status`   | lists every change instead of one page, so `syncBranches` and `groupMergedCommits` can cost more |
 | `--author`, `--anyone`, `--depth` | none of their own. More commits listed means more for `syncBranches`, and a page further back in time means more for `groupMergedCommits` |
 | `--take`, `--skip`     | none                                                                       |
 

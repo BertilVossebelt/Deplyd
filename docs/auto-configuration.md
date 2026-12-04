@@ -20,12 +20,16 @@ When a rule gets it wrong, the key named under it corrects it, as
 
 ## Deploy workflows
 
-A workflow is a deploy workflow when one of these holds:
+Deplyd finds the deploy workflows by their names first. A workflow is a deploy
+workflow when its filename or `name:` has a word that starts with `deploy`,
+`release`, `publish` or `ship`, or the word `cd`.
 
-- its filename or `name:` contains `deploy`, `release`, `publish`, `ship` or `cd`
-- a job declares an `environment:`
-- a step uses a known deploy action, like `azure/webapps-deploy` or `actions/deploy-pages`
-- a step runs a known deploy command, like `kubectl apply`, `terraform apply` or `npm publish`
+Only when no workflow matches by name, Deplyd tries the next rule, and then the last:
+
+1. A job declares an `environment:`.
+2. A step uses a known deploy action, like `azure/webapps-deploy` or
+   `actions/deploy-pages`, or runs a known deploy command, like `kubectl apply`,
+   `terraform apply` or `npm publish`.
 
 Corrected by [`deployPattern`](configuration.md#keys).
 
@@ -36,6 +40,7 @@ An environment name comes from:
 - the workflow's filename, like `deploy-production.yml`
 - a job's `environment:`
 - a `workflow_dispatch` choice input named `environment`, `env`, `target` or `stage`
+- a GitHub Deployment environment, for deploys made outside GitHub Actions
 
 Environments are optional: a repo with only a `deploy.yml` works too. Corrected by
 [`environments`](configuration.md#keys).
@@ -46,7 +51,12 @@ A job in a deploy workflow is a [target](concepts.md#target) when it ships somet
 That is when it declares an `environment:`, has the word `deploy` or `deployment` in
 its name, runs a known deploy action or command, uses an action with `deploy` or
 `deployment` in its name, or calls another workflow. The owner part of an action, like
-`deploy-tools` in `deploy-tools/lint`, does not count.
+`deploy-tools` in `deploy-tools/lint`, does not count. When no job in a deploy workflow
+ships something, every job that is not ignored is a target.
+
+A job is never a target when it deploys to another environment than the one you
+chose, or when it ran with fewer than three steps. GitHub counts its own setup and
+cleanup steps too, so in practice that only drops a job without a step of its own. A skipped job does not count as too short.
 The job's name becomes the label, so `deploy-api` reports as `API`.
 
 Deplyd does not look inside composite actions, like `uses: ./.github/actions/deploy`.
@@ -61,7 +71,7 @@ Corrected by [`ignoreJobs` and `targetJobs`](configuration.md#keys).
 A target's scope is the paths it covers. It comes from the first of these that is set:
 
 1. the job's `defaults.run.working-directory`
-2. the `working-directory` that all of the job's steps use
+2. the `working-directory` that all of the job's steps use, of the steps that set one
 3. for a job that calls another workflow, the working directories or `paths:` filter
    of that workflow
 4. the workflow's `paths:` trigger filter, when the workflow has only one job

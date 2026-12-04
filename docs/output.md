@@ -53,14 +53,18 @@ for `✗` and `-` for `·`.
 
 ```output
 PR #412  paginate the invoice export
-  merge      7d3d3eb
+  merge      47a12b4
 
-  API       ✓ DEPLYD       in 7d3d3eb
-  WEB       ✗ NOT DEPLYD   deployed 2df76ed
+  API       ✓ DEPLYD       in 47a12b4
+  WORKER    ! LIKELY       run 4712 could not be read, so this is run 4711
+                           in 47a12b4
+  WEB       ✗ NOT DEPLYD   not in 2dc7b94
 ```
 
-The pull request is live on `API`. `WEB` still runs `2df76ed`, which does not
-contain the pull request, so the command exits `3`.
+The pull request is live on `API`. On `WORKER` it is in the deployed commit, but the
+newest run could not be read. `WEB` still runs `2dc7b94`, which does not contain the
+pull request. One `NOT DEPLYD` target makes the change `NOT DEPLYD`, so the command
+exits `3`.
 
 ## Terms
 
@@ -70,8 +74,8 @@ contain the pull request, so the command exits `3`.
 |-------------|-------------------------------------------------------------------------------|
 | the date    | when that target finished deploying, not when the commit was written          |
 | the state   | `DEPLYD`, `VERIFIED` or `UNCERTAIN`, see [State](concepts.md#state)           |
-| `because`   | what made it uncertain: the run that failed, or the reading that did not hold |
-| `server`    | the commit the version endpoint named, or why it could not be asked           |
+| `because`   | what made it uncertain: the run that failed, the run that could not be read, or the reading that did not hold |
+| `server`    | the commit the version endpoint named, or why it could not be asked. Another commit than the deployed one shows under `because` |
 | `skipped`   | steps the run skipped, as a warning. It does not change the target's state    |
 
 A skipped step is a warning and not `UNCERTAIN`. Workflows can skip steps on purpose,
@@ -81,12 +85,21 @@ little doubt, so Deplyd shows it as a warning.
 
 ### Per change
 
-The verdict line names the verdict and the commit it is about: `DEPLYD in <sha>`,
-`REVERTED undone before <sha>` or `NOT DEPLYD deployed <sha>`. Every verdict is listed
-in [Verdicts](verdicts.md#all-verdicts).
+Each target gets one verdict line, followed by its reasons.
 
-When a revert undid only some of the change's files in a target, a warning line below
-`DEPLYD` names it: `partly reverted by <sha>  <subject>`. In `--json`, that target has
-`status` `deplyd`, `uncertain` `true` and the revert in `reverts`.
+| Output          | Description                                                                 |
+|-----------------|-----------------------------------------------------------------------------|
+| the mark        | `✓` for `VERIFIED` and `DEPLYD`, `✗` for `NOT DEPLYD`, `!` for the rest     |
+| the verdict     | the target's verdict, see [All verdicts](all-verdicts.md#the-scale)         |
+| the reasons     | why it got that verdict, one per line, such as `in 7d3d3eb` or `reverted by b2c3d4e` |
+| `changed after` | the first later commit that touched the same files, as information. It does not change the verdict |
+
+When Deplyd cannot find the change, it says so instead of the target lines, such as
+`PR #412 : not found.`. When it found the change but could not judge any target, it
+prints the verdict of the change with its reason, such as
+`NOT DEPLYD - not merged, still open`. When GitHub could not be asked,
+the merge line says `matched on the subject, the API being unavailable`.
+[All verdicts](all-verdicts.md#reasons) lists every reason. In `--json`, each target
+and the change have the same reasons in a `reasons` field.
 
 [< README](../README.md)

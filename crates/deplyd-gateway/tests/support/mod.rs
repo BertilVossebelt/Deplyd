@@ -137,7 +137,7 @@ impl Drop for Sandbox {
 }
 
 /// The single place the test harness starts git. Mirrors the gateway's role in `src/`:
-/// `tests/guard_sandbox.rs` fails if any other test file spawns git directly.
+/// `tests/guard_sandbox_has_no_remote.rs` fails if any other test file spawns git directly.
 #[allow(clippy::disallowed_types)] // the sandbox is the tests' gateway
 pub fn run_git(sandbox_root: &Path, cwd: &Path, args: &[&str]) -> String {
     let home = sandbox_root.join("home");

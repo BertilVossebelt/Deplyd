@@ -20,6 +20,7 @@ What you type, what Deplyd prints, and what a script gets back.
 |-------------------------------------|---------------------------|
 | [Commands](commands.md)             | every command and option  |
 | [Output](output.md)                 | every line of a report    |
+| [All verdicts](all-verdicts.md)     | every verdict and reason  |
 | [Exit codes and JSON](scripting.md) | what a script gets back   |
 
 ## Files and formats

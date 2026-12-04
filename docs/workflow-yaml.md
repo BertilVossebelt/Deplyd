@@ -28,7 +28,7 @@ The reader refuses these forms of YAML, with the message it shows for each:
 
 | YAML                                   | Refused as                                       |
 |----------------------------------------|--------------------------------------------------|
-| a tag, like `!!int 10`                 | a YAML tag is not supported                      |
+| a `!!` tag, like `!!int 10`            | a YAML tag is not supported                      |
 | a complex key, starting with `? `      | a complex mapping key is not supported           |
 | `[` or `{` that closes on a later line | a flow sequence/mapping spanning lines is not supported |
 | a second `---` document                | more than one YAML document                      |

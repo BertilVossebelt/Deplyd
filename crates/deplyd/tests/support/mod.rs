@@ -2,7 +2,7 @@
 //! reach a remote.
 //!
 //! The one place in this crate's tests allowed to start a process, mirroring the
-//! gateway's role in `src/`. `guard_sandbox.rs` fails if any other test spawns.
+//! gateway's role in `src/`. `guard_sandbox_has_no_remote.rs` fails if any other test spawns.
 
 #![allow(dead_code)]
 

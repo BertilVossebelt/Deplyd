@@ -1,0 +1,329 @@
+//! What changed between two looks at the same repository.
+//!
+//! Nothing here polls, waits or prints, which is what makes the deciding part
+//! of watching testable without a network or a clock.
+
+use std::collections::BTreeMap;
+
+use serde::Serialize;
+
+use crate::verdict::{ChangeReport, RunTargetJson};
+
+/// A deploy run, as far as the last look could tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunState {
+    pub label: String,
+    /// GitHub's own words: queued, in_progress, completed.
+    pub status: String,
+    /// Only once completed: success, failure, cancelled, and the rest.
+    pub conclusion: Option<String>,
+    pub url: String,
+    /// Who started it, as GitHub names them.
+    pub actor: String,
+    pub updated_at: String,
+}
+
+impl RunState {
+    fn finished(&self) -> bool {
+        self.status == "completed"
+    }
+
+    fn went_well(&self) -> bool {
+        self.conclusion.as_deref() == Some("success")
+    }
+}
+
+/// A change that is live, kept by commit so two looks can be compared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveChange {
+    /// "PR #412", or a short sha.
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub label: String,
+}
+
+/// A run, or a deployment made outside Actions. Their ids come from separate
+/// counters, so the id alone could name both. A re-run keeps its id, so the
+/// attempt tells it apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RunKey {
+    pub deployment: bool,
+    pub id: u64,
+    pub attempt: u64,
+}
+
+/// How many runs a watcher keeps in mind after they leave the list GitHub returns.
+pub const RUNS_REMEMBERED: usize = 500;
+
+/// One look at the repository. Ordered maps, so two looks compare in the same
+/// order every time.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub runs: BTreeMap<RunKey, RunState>,
+    pub live: BTreeMap<String, LiveChange>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum Kind {
+    #[serde(rename = "deploy.started")]
+    DeployStarted,
+    #[serde(rename = "deploy.succeeded")]
+    DeploySucceeded,
+    #[serde(rename = "deploy.failed")]
+    DeployFailed,
+    #[serde(rename = "change.live")]
+    ChangeLive,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::DeployStarted => "deploy.started",
+            Kind::DeploySucceeded => "deploy.succeeded",
+            Kind::DeployFailed => "deploy.failed",
+            Kind::ChangeLive => "change.live",
+        }
+    }
+}
+
+/// Something that happened between two looks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Event {
+    pub kind: Kind,
+    /// Which environment the watcher looks at, like "production". Empty when the
+    /// repository has none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub environment: String,
+    /// Which target it concerns.
+    pub label: String,
+    /// A run id, a pull request number, or a short sha.
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    /// Empty for a deploy, which is nobody's in particular.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    /// Who started a deploy run on GitHub. Empty for a change.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub actor: String,
+    /// When a deploy finished. Empty while it runs, and for a change.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub finished_at: String,
+    /// What a successful deploy brought, per target. The watcher fills it in,
+    /// since it takes a look at the history that deciding the event does not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub targets: Option<Vec<RunTargetJson>>,
+    /// The id is a deployment's rather than a run's.
+    #[serde(skip)]
+    pub deployment: bool,
+}
+
+/// What is new in `after` that was not in `before`.
+///
+/// A first look has nothing to compare against, so the caller keeps that one as a
+/// baseline rather than announcing the whole world as news.
+pub fn changes(before: &Snapshot, after: &Snapshot, environment: &str) -> Vec<Event> {
+    let mut events = Vec::new();
+
+    for (key, now) in &after.runs {
+        match before.runs.get(key) {
+            // Announced by where it has got to: a poll can miss the start of
+            // a short run.
+            None => events.push(run_event(*key, now, true, environment)),
+            Some(was) if !was.finished() && now.finished() => {
+                events.push(run_event(*key, now, false, environment))
+            }
+            Some(_) => {}
+        }
+    }
+
+    for (sha, change) in &after.live {
+        if !before.live.contains_key(sha) {
+            events.push(Event {
+                kind: Kind::ChangeLive,
+                environment: environment.to_string(),
+                label: change.label.clone(),
+                id: change.id.clone(),
+                title: change.title.clone(),
+                url: String::new(),
+                author: change.author.clone(),
+                actor: String::new(),
+                finished_at: String::new(),
+                targets: None,
+                deployment: false,
+            });
+        }
+    }
+
+    events
+}
+
+/// The snapshot the next look is compared with: `after`, plus the runs `before`
+/// knew that `after` no longer lists, so a run coming back into view is not news.
+pub fn remember(before: Option<Snapshot>, mut after: Snapshot) -> Snapshot {
+    let Some(before) = before else {
+        return after;
+    };
+    for (key, state) in before.runs {
+        after.runs.entry(key).or_insert(state);
+    }
+
+    let excess = after.runs.len().saturating_sub(RUNS_REMEMBERED);
+    if excess > 0 {
+        let mut by_age: Vec<(String, RunKey)> = after
+            .runs
+            .iter()
+            .map(|(key, state)| (state.updated_at.clone(), *key))
+            .collect();
+        by_age.sort();
+        for (_, key) in by_age.into_iter().take(excess) {
+            after.runs.remove(&key);
+        }
+    }
+    after
+}
+
+/// A first look without the runs updated after `since`, a moment in seconds, so
+/// comparing the look with it announces those runs and nothing else.
+pub fn baseline_before(snapshot: &Snapshot, since: i64) -> Snapshot {
+    let mut baseline = snapshot.clone();
+    baseline.runs.retain(|_, state| {
+        let updated = state.updated_at.parse::<jiff::Timestamp>();
+        !updated.is_ok_and(|at| at.as_second() > since)
+    });
+    baseline
+}
+
+fn run_event(key: RunKey, state: &RunState, first_seen: bool, environment: &str) -> Event {
+    let kind = match (state.finished(), state.went_well()) {
+        (false, _) => Kind::DeployStarted,
+        (true, true) => Kind::DeploySucceeded,
+        (true, false) => Kind::DeployFailed,
+    };
+    let title = match (first_seen, kind) {
+        (_, Kind::DeployStarted) => "deploy started".to_string(),
+        (_, Kind::DeploySucceeded) => "deploy succeeded".to_string(),
+        (_, Kind::DeployFailed) => match state.conclusion.as_deref() {
+            Some(word) if word != "failure" => format!("deploy {word}"),
+            _ => "deploy failed".to_string(),
+        },
+        (_, Kind::ChangeLive) => unreachable!("a run is not a change"),
+    };
+
+    Event {
+        kind,
+        environment: environment.to_string(),
+        label: state.label.clone(),
+        id: key.id.to_string(),
+        title,
+        url: state.url.clone(),
+        author: String::new(),
+        actor: state.actor.clone(),
+        finished_at: if state.finished() {
+            state.updated_at.clone()
+        } else {
+            String::new()
+        },
+        targets: None,
+        deployment: key.deployment,
+    }
+}
+
+/// "30s", "5m", "2h", or a bare number of seconds. None for anything else,
+/// including zero, which would be a loop with no pause in it.
+pub fn parse_duration(text: &str) -> Option<std::time::Duration> {
+    let text = text.trim().to_lowercase();
+    let (digits, each) = match text.chars().last()? {
+        's' => (&text[..text.len() - 1], 1),
+        'm' => (&text[..text.len() - 1], 60),
+        'h' => (&text[..text.len() - 1], 3600),
+        '0'..='9' => (&text[..], 1),
+        _ => return None,
+    };
+    let value: u64 = digits.trim().parse().ok()?;
+    let seconds = value.checked_mul(each)?;
+    (value > 0).then(|| std::time::Duration::from_secs(seconds))
+}
+
+/// Which commits of a snapshot are live. Used by a watcher told to wait for one.
+pub fn is_live(snapshot: &Snapshot, sha: &str) -> bool {
+    snapshot.live.contains_key(sha)
+}
+
+/// One made-up event, shaped exactly like a real one, for `hooks test`. Waiting
+/// for a real deploy is a poor way to learn the field is called `label`.
+pub fn sample_event_json() -> String {
+    let web = "https://github.com/acme/widgets";
+    let change = |id: &str, title: &str, author: &str, commit: &str, reverted: bool| {
+        let url = match id.strip_prefix("PR #") {
+            Some(number) => format!("{web}/pull/{number}"),
+            None => format!("{web}/commit/{commit}"),
+        };
+        ChangeReport {
+            label: "API".to_string(),
+            author: author.to_string(),
+            id: id.to_string(),
+            title: title.to_string(),
+            commit: commit.to_string(),
+            url,
+            reverted,
+        }
+    };
+    let changes = vec![
+        change(
+            "PR #412",
+            "feat(billing): add invoice export endpoint (#412) ACME-101",
+            "Ada Lovelace",
+            "4f2a9c1",
+            false,
+        ),
+        change(
+            "PR #415",
+            "fix(billing): round totals per line (#415)",
+            "Grace Hopper",
+            "8d01e7b",
+            true,
+        ),
+        change(
+            "PR #418",
+            "chore(deps): update dependency serde to 1.0.228 (#418)",
+            "renovate[bot]",
+            "c3b5a90",
+            false,
+        ),
+        change(
+            "1e9f0aa",
+            "Fix a typo in the error page",
+            "Alan Turing",
+            "1e9f0aa",
+            false,
+        ),
+    ];
+
+    let event = Event {
+        kind: Kind::DeploySucceeded,
+        environment: "production".to_string(),
+        label: "API".to_string(),
+        id: "10234567890".to_string(),
+        title: "deploy succeeded".to_string(),
+        url: format!("{web}/actions/runs/10234567890"),
+        author: String::new(),
+        actor: "ada".to_string(),
+        finished_at: "2026-11-28T14:03:00Z".to_string(),
+        targets: Some(vec![RunTargetJson {
+            label: "API".to_string(),
+            commit: "4f2a9c1e0b7d".to_string(),
+            previous_commit: Some("77c0d2a91f3e".to_string()),
+            previous_run_id: Some(10234500000),
+            changes: Some(changes),
+        }]),
+        deployment: false,
+    };
+    serde_json::to_string(&event).unwrap_or_else(|_| "{}".to_string())
+}
+
+#[cfg(test)]
+#[path = "events_between_looks_tests.rs"]
+mod tests;
