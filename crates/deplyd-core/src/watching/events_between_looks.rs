@@ -315,6 +315,7 @@ pub fn sample_event_json() -> String {
         targets: Some(vec![RunTargetJson {
             label: "API".to_string(),
             commit: "4f2a9c1e0b7d".to_string(),
+            state: "deplyd".to_string(),
             previous_commit: Some("77c0d2a91f3e".to_string()),
             previous_run_id: Some(10234500000),
             changes: Some(changes),

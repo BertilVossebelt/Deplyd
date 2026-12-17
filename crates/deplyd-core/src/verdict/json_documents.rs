@@ -136,6 +136,8 @@ pub struct RunJson {
 pub struct RunTargetJson {
     pub label: String,
     pub commit: String,
+    /// deplyd, verified or uncertain, as in `status --json`.
+    pub state: String,
     /// null when the deploy before it is not among the recent runs.
     pub previous_commit: Option<String>,
     pub previous_run_id: Option<u64>,

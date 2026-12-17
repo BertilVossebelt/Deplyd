@@ -32,10 +32,15 @@ pub fn group_pending(
 }
 
 /// The changes in a target's scope that a deploy brought: in the commit it
-/// deployed and not in the one the deploy before it ran.
-pub fn deployed_since(repo: &Repo, previous: &str, target: &Target) -> Vec<Entry> {
+/// deployed and not in the one the deploy before it ran. None as the author is everyone.
+pub fn deployed_since(
+    repo: &Repo,
+    previous: &str,
+    target: &Target,
+    author: Option<&str>,
+) -> Vec<Entry> {
     let range = format!("{previous}..{}", target.sha);
-    let found = records(repo, &[&range], &target.scope, &target.label, None);
+    let found = records(repo, &[&range], &target.scope, &target.label, author);
     found.map(|found| merge_records(&found)).unwrap_or_default()
 }
 

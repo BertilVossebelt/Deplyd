@@ -33,6 +33,7 @@ This is the event `deplyd hooks test` sends, shortened to two changes:
     {
       "label": "API",
       "commit": "4f2a9c1e0b7d",
+      "state": "deplyd",
       "previousCommit": "77c0d2a91f3e",
       "previousRunId": 10234500000,
       "changes": [
@@ -87,8 +88,9 @@ before it:
 |------------------|----------------------------------------------------------------------|
 | `label`          | the target                                                           |
 | `commit`         | the commit this deploy shipped                                       |
+| `state`          | the [state](concepts.md#state) of the target: `deplyd`, `verified` or `uncertain` |
 | `previousCommit` | the commit deployed before, `null` when that deploy is not among the runs read |
 | `previousRunId`  | the run of the deploy before                                         |
-| `changes`        | the changes between the two commits in the target's scope, `null` without a previous commit. Each has the fields of `changes` in [`status --json`](scripting.md#changes) |
+| `changes`        | the changes between the two commits in the target's scope, by the author the watch follows, or by everyone with `--anyone`. `null` without a previous commit. Each has the fields of `changes` in [`status --json`](scripting.md#changes) |
 
 [< README](../README.md)
