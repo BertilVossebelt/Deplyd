@@ -100,7 +100,7 @@ jobs:
           fi
 
   build:
-    name: ${{ matrix.target }}
+    name: ${{ matrix.name }}
     needs: [decide, guard]
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.optional == true }}
@@ -110,25 +110,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-pc-windows-msvc
+          - name: x86_64-pc-windows-msvc
+            targets: x86_64-pc-windows-msvc
             os: windows-latest
             archive: zip
-          # Cross-compiled from the arm64 runner rather than built on an Intel one:
-          # Apple's toolchain does this natively, and the Intel image is on its way
-          # out - a rehearsal sat queued for it while every other target finished.
-          - target: x86_64-apple-darwin
+          # Both in one job on the arm64 runner, so a release waits for one macOS
+          # runner instead of two. Apple's toolchain cross-compiles the Intel build.
+          - name: apple-darwin
+            targets: x86_64-apple-darwin aarch64-apple-darwin
             os: macos-latest
             archive: tar
-          - target: aarch64-apple-darwin
-            os: macos-latest
-            archive: tar
-          - target: x86_64-unknown-linux-gnu
+          - name: x86_64-unknown-linux-gnu
+            targets: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             archive: tar
           # Public arm64 runners are newer than the rest. If they are not available
           # to this account, the release goes out without this one binary rather
           # than not at all.
-          - target: aarch64-unknown-linux-gnu
+          - name: aarch64-unknown-linux-gnu
+            targets: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             archive: tar
             optional: true
@@ -136,33 +136,39 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Add target
-        run: rustup target add ${{ matrix.target }}
+      - name: Add targets
+        run: rustup target add ${{ matrix.targets }}
 
       - name: Build
-        run: cargo build --release --target ${{ matrix.target }} --package deplyd
+        shell: bash
+        run: |
+          for target in ${{ matrix.targets }}; do
+            cargo build --release --target "$target" --package deplyd
+          done
 
       - name: Archive (tar)
         if: matrix.archive == 'tar'
         run: |
-          mkdir -p dist
-          cp target/${{ matrix.target }}/release/deplyd dist/
-          cp README.md LICENSE dist/
-          tar -czf deplyd-${{ env.VERSION }}-${{ matrix.target }}.tar.gz -C dist .
+          for target in ${{ matrix.targets }}; do
+            mkdir -p "dist/$target"
+            cp "target/$target/release/deplyd" "dist/$target/"
+            cp README.md LICENSE "dist/$target/"
+            tar -czf "deplyd-${{ env.VERSION }}-$target.tar.gz" -C "dist/$target" .
+          done
 
       - name: Archive (zip)
         if: matrix.archive == 'zip'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/deplyd.exe dist/
+          Copy-Item target/${{ matrix.targets }}/release/deplyd.exe dist/
           Copy-Item README.md, LICENSE dist/
-          Compress-Archive -Path dist/* -DestinationPath "deplyd-${{ env.VERSION }}-${{ matrix.target }}.zip"
+          Compress-Archive -Path dist/* -DestinationPath "deplyd-${{ env.VERSION }}-${{ matrix.targets }}.zip"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: deplyd-${{ matrix.target }}
-          path: deplyd-${{ env.VERSION }}-${{ matrix.target }}.*
+          name: deplyd-${{ matrix.name }}
+          path: deplyd-${{ env.VERSION }}-*
           if-no-files-found: error
 
   publish:
