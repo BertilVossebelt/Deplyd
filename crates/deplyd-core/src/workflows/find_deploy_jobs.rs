@@ -178,6 +178,32 @@ impl WorkflowFacts {
     /// deploy-api", and a matrix leg arrives expanded - `name: ${{ matrix.target
     /// }}` comes back as `x86_64-apple-darwin`, matching neither. A job with no
     /// facts looks exactly like one with no evidence that it ships.
+    /// Finds the job that did the work, following each called workflow in a name
+    /// like "Deploy / Deploy Back-End / deploy-back-end" down to its own file.
+    pub fn find_job_through_calls<'a>(
+        &'a self,
+        name: &str,
+        all: &'a [WorkflowFacts],
+    ) -> Option<&'a JobFacts> {
+        if let Some((caller_name, rest)) = name.split_once(" / ") {
+            let caller_name = caller_name.trim();
+            let caller = self
+                .jobs
+                .iter()
+                .find(|job| job.key == caller_name || job.name == caller_name);
+            let called = caller
+                .and_then(|job| job.calls_workflow.as_deref())
+                .and_then(|file| all.iter().find(|facts| facts.file == file));
+
+            if let Some(called) = called
+                && let Some(found) = called.find_job_through_calls(rest, all)
+            {
+                return Some(found);
+            }
+        }
+        self.job(name)
+    }
+
     pub fn job(&self, name: &str) -> Option<&JobFacts> {
         let last = name.rsplit('/').next().unwrap_or(name).trim();
         if let Some(found) = self

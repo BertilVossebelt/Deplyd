@@ -1,6 +1,6 @@
 //! Tests for `targets/`.
 
-use super::{ShaSource, Target, deployment_environment};
+use super::{ShaSource, Target, deployment_environment, strip_leading_expression};
 
 fn scoped(scope: &[&str]) -> Target {
     Target {
@@ -54,4 +54,14 @@ fn deployments_are_asked_for_under_the_declared_name() {
         "production"
     );
     assert_eq!(deployment_environment(None, "production"), "production");
+}
+
+#[test]
+fn a_scope_under_a_folder_named_at_run_time_is_read_as_the_repo_path() {
+    assert_eq!(
+        strip_leading_expression("${{ inputs.environment }}/src/Back-end"),
+        "src/Back-end"
+    );
+    assert_eq!(strip_leading_expression("${{ inputs.dir }}"), "");
+    assert_eq!(strip_leading_expression("services/api"), "services/api");
 }

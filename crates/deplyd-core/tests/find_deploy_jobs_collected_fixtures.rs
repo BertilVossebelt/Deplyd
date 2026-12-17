@@ -293,3 +293,21 @@ fn a_same_repo_workflow_called_with_an_input_ref_needs_the_log() {
     );
     assert_eq!(called.working_directories, vec!["services/api"]);
 }
+
+#[test]
+fn a_job_two_calls_deep_is_found_in_the_file_that_runs_it() {
+    let all = vec![
+        facts("nested-reusable", "deploy-production.yml"),
+        facts("nested-reusable", "deploy-combined.yml"),
+        facts("nested-reusable", "deploy-api.yml"),
+    ];
+    let job = all[0]
+        .find_job_through_calls("Deploy / Deploy API / deploy-api", &all)
+        .expect("the job in deploy-api.yml");
+
+    assert!(job.deploys);
+    assert_eq!(
+        job.working_directory.as_deref(),
+        Some("${{ inputs.environment }}/services/api")
+    );
+}

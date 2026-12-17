@@ -55,9 +55,15 @@ its name, runs a known deploy action or command, uses an action with `deploy` or
 ships something, every job that is not ignored is a target.
 
 A job is never a target when it deploys to another environment than the one you
-chose, or when it ran with fewer than three steps. GitHub counts its own setup and
+chose, or when it ran with fewer than three steps. An `environment:` with an
+expression, like `${{ inputs.environment }}`, names no environment until the run
+starts, so Deplyd does not compare it. GitHub counts its own setup and
 cleanup steps too, so in practice that only drops a job without a step of its own. A skipped job does not count as too short.
 The job's name becomes the label, so `deploy-api` reports as `API`.
+
+A job in a called workflow reaches GitHub with the names of its callers in front, like
+`Deploy / Deploy API / deploy-api`. Deplyd follows each `uses:` to the workflow it
+calls, as deep as the calls go, and reads the job that does the work.
 
 Deplyd does not look inside composite actions, like `uses: ./.github/actions/deploy`.
 A deploy in one is found only through the job and its steps: the job's
@@ -75,6 +81,10 @@ A target's scope is the paths it covers. It comes from the first of these that i
 3. for a job that calls another workflow, the working directories or `paths:` filter
    of that workflow
 4. the workflow's `paths:` trigger filter, when the workflow has only one job
+
+A working directory that starts with an expression, like
+`${{ inputs.environment }}/src/api`, works in a folder the run names itself. Deplyd
+drops the expression and uses the rest, `src/api`, when the repo has that path.
 
 Without a scope, a target covers everything. Corrected by [`scopes`](configuration.md#keys).
 

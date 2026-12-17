@@ -49,11 +49,12 @@ pub(super) fn reject_job(context: &Context, run: &Run, job: &Job) -> Result<(), 
         .facts
         .iter()
         .find(|fact| fact.file == run.workflow_file);
-    let job_facts = facts.and_then(|fact| fact.job(&job.name));
+    let job_facts = facts.and_then(|fact| fact.find_job_through_calls(&job.name, &context.facts));
 
     // One workflow can deploy to several environments in the same run.
     if !context.environment.is_empty()
         && let Some(declared) = job_facts.and_then(|facts| facts.environment.as_deref())
+        && !declared.contains("${{")
         && resolve_alias(declared) != context.environment
     {
         return Err((
@@ -94,6 +95,17 @@ pub(super) fn deployment_environment<'a>(declared: Option<&'a str>, chosen: &'a 
         Some(name) if !name.contains("${{") => name,
         _ => chosen,
     }
+}
+
+/// Turns `${{ inputs.environment }}/src/api` into `src/api`: the expression names
+/// a checkout folder chosen at run time, and the rest is the path in the repo.
+pub(super) fn strip_leading_expression(path: &str) -> String {
+    if path.starts_with("${{")
+        && let Some(end) = path.find("}}")
+    {
+        return path[end + 2..].trim_start_matches('/').to_string();
+    }
+    path.to_string()
 }
 
 /// A target from a deployment made outside Actions. The deployment names its
@@ -149,7 +161,7 @@ pub(super) fn target_from_job(
         .facts
         .iter()
         .find(|fact| fact.file == run.workflow_file);
-    let job_facts = facts.and_then(|fact| fact.job(&job.name));
+    let job_facts = facts.and_then(|fact| fact.find_job_through_calls(&job.name, &context.facts));
 
     let label = target_label(&job.name);
     if known.iter().any(|target| target.label == label) {
@@ -193,6 +205,11 @@ pub(super) fn target_from_job(
     // A directory the run makes for itself is not a scope: `working-directory:
     // artifacts` is somewhere it downloads into, and taking that at face value
     // makes every change read as NOT COVERED.
+    scope = scope
+        .iter()
+        .map(|path| strip_leading_expression(path))
+        .filter(|path| !path.is_empty())
+        .collect();
     scope.retain(|path| repo.holds_path(path));
 
     if let Some(from_override) = context.scope_override(&label) {

@@ -1,0 +1,22 @@
+name: Deploy API
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+jobs:
+  deploy-api:
+    name: deploy-api
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ inputs.environment }}-api
+    defaults:
+      run:
+        working-directory: ${{ inputs.environment }}/services/api
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: ${{ inputs.environment }}
+      - run: dotnet publish
+      - run: kubectl apply -f k8s/
