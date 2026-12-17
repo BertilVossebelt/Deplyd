@@ -4,6 +4,15 @@ The changes in each Deplyd release that affect how you use it, newest first. Dow
 and checksums are on the [GitHub releases page](https://github.com/BertilVossebelt/Deplyd/releases).
 
 <details markdown open>
+<summary>Unreleased</summary>
+
+**Added**
+
+- `--sort merged` lists the changes in `status` in the order they landed on the deployed branch, instead of by the date of their newest commit. `deplyd remember sort merged` makes it your default. See [History](commands.md#history).
+
+</details>
+
+<details markdown>
 <summary>0.12.1 · 2026-12-17</summary>
 
 **Fixed**

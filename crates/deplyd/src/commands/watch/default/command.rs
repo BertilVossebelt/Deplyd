@@ -74,6 +74,7 @@ pub(crate) fn watch_loop(
             usize::MAX,
             0,
             depth,
+            deplyd_core::change_lists::ChangeOrder::Commit,
         ) {
             Ok(report) => report,
             Err(error) => terminal::stop(&error.to_string(), &[]),

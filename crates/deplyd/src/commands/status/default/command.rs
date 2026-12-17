@@ -7,6 +7,7 @@ use crate::commands::status::run;
 use crate::terminal;
 use crate::terminal::Output;
 use crate::terminal::WebBase;
+use deplyd_core::change_lists::ChangeOrder;
 use deplyd_core::command_context::Context;
 use deplyd_core::git::Repo;
 use deplyd_core::github::GitHub;
@@ -26,6 +27,7 @@ pub(crate) fn report_status(
     options: &command_line::Options,
     targets: &TargetSet,
     (depth, take, skip): (usize, u32, u32),
+    order: ChangeOrder,
 ) -> ExitCode {
     // The pending list compares against the default branch, so it needs a
     // fetch. Only say so when one actually happened.
@@ -46,13 +48,16 @@ pub(crate) fn report_status(
         take,
         skip as usize,
         depth,
+        order,
     ) {
         Ok(report) => report,
         Err(error) => terminal::stop(&error.to_string(), &[]),
     };
     let sync_branches = context.sync_branches();
     let group = context.group_merged_commits();
-    if group {
+    if order == ChangeOrder::Merged {
+        report.name_merge_rows(repo, &targets.targets, sync_branches, github, cache);
+    } else if group {
         report.group_merged_pull_requests(repo, &targets.targets, sync_branches, github, cache);
     }
     report.hide_sync_pull_requests(sync_branches, github, cache);

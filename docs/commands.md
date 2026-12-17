@@ -93,6 +93,7 @@ deplyd remember repo <path>       # set default for -R
 deplyd remember depth <n>         # set default for -D
 deplyd remember take <n>          # set default for -T
 deplyd remember skip <n>          # set default for -S
+deplyd remember sort <order>      # set default for --sort
 deplyd remember every <duration>  # set default for --every
 deplyd remember <default> reset   # clear that default
 ```
@@ -127,8 +128,8 @@ Without `--author` or `--anyone`, Deplyd lists your own changes. They apply to
 
 These options set how far back Deplyd reads. A target that last deployed a long time ago
 may need a larger `--look-back` to be found. `--take` and `--skip` page through the list
-of changes. `--depth` and `--look-back` apply to `status` and `watch`, `--take` and
-`--skip` to `status` only.
+of changes, and `--sort` sets its order. `--depth` and `--look-back` apply to `status`
+and `watch`, `--take`, `--skip` and `--sort` to `status` only.
 
 | Option                   | Description                                             | Default |
 |--------------------------|---------------------------------------------------------|---------|
@@ -136,6 +137,12 @@ of changes. `--depth` and `--look-back` apply to `status` and `watch`, `--take` 
 | `-L, --look-back <runs>` | how many runs to read per deploy workflow, at most 100  | 15      |
 | `-T, --take <n>`         | how many changes to list                                | 10      |
 | `-S, --skip <n>`         | how many changes to skip, for paging                    | 0       |
+| `--sort <order>`         | order of the changes: `commit` or `merged`              | commit  |
+
+With `commit`, each change is listed at the date of its newest commit. A pull request
+that was open for a while then appears below changes that were merged before it. With
+`merged`, each change is listed at the moment it landed on the deployed branch, and a
+pull request merged with a merge commit is one row, at the date of that merge commit.
 
 ### General
 

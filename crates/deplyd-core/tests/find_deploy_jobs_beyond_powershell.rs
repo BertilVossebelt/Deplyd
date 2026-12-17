@@ -225,15 +225,28 @@ fn an_author_name_is_a_name_not_a_pattern() {
     sandbox.commit("a.txt", "one", "a change");
 
     let repo = deplyd_core::git::Repo::discover(&sandbox.path()).expect("repo");
-    let found =
-        deplyd_core::change_lists::records(&repo, &["HEAD"], &[], "API", Some("Ada Lovelace"))
-            .expect("an author was given");
+    let found = deplyd_core::change_lists::records(
+        &repo,
+        &["HEAD"],
+        &[],
+        "API",
+        Some("Ada Lovelace"),
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("an author was given");
     assert_eq!(found.len(), 1, "the ordinary case still works");
 
     // The awkward names must not error, and must not match either.
     for name in ["Ada [Team]", "Ada (Work)", "Ada*", "Ada+B", "a|b"] {
-        let found = deplyd_core::change_lists::records(&repo, &["HEAD"], &[], "API", Some(name))
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let found = deplyd_core::change_lists::records(
+            &repo,
+            &["HEAD"],
+            &[],
+            "API",
+            Some(name),
+            deplyd_core::change_lists::ChangeOrder::Commit,
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(
             found.is_empty(),
             "{name} should match nobody, not error and not match everybody"
@@ -248,8 +261,15 @@ fn a_literal_name_still_matches_as_a_substring() {
     let repo = deplyd_core::git::Repo::discover(&sandbox.path()).expect("repo");
 
     // The README promises a first name is enough.
-    let found =
-        deplyd_core::change_lists::records(&repo, &["HEAD"], &[], "API", Some("Ada")).expect("ok");
+    let found = deplyd_core::change_lists::records(
+        &repo,
+        &["HEAD"],
+        &[],
+        "API",
+        Some("Ada"),
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("ok");
     assert_eq!(found.len(), 1);
 }
 
@@ -355,8 +375,15 @@ fn dates_are_shown_in_one_timezone_whatever_the_commit_recorded() {
     );
 
     let repo = deplyd_core::git::Repo::discover(&sandbox.path()).expect("repo");
-    let found =
-        deplyd_core::change_lists::records(&repo, &["HEAD"], &[], "API", None).expect("records");
+    let found = deplyd_core::change_lists::records(
+        &repo,
+        &["HEAD"],
+        &[],
+        "API",
+        None,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("records");
 
     let dated: Vec<(&str, &str)> = found
         .iter()

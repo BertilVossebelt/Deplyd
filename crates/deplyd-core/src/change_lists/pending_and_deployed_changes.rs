@@ -11,7 +11,14 @@ use super::*;
 /// not run yet. `None` when there is no default branch to compare against.
 pub fn pending(repo: &Repo, target: &Target, author: Option<&str>) -> Option<Vec<Entry>> {
     let range = pending_range(repo, target)?;
-    let found = records(repo, &[&range], &target.scope, &target.label, author);
+    let found = records(
+        repo,
+        &[&range],
+        &target.scope,
+        &target.label,
+        author,
+        ChangeOrder::Commit,
+    );
     Some(found.map(|found| merge_records(&found)).unwrap_or_default())
 }
 
@@ -40,7 +47,14 @@ pub fn deployed_since(
     author: Option<&str>,
 ) -> Vec<Entry> {
     let range = format!("{previous}..{}", target.sha);
-    let found = records(repo, &[&range], &target.scope, &target.label, author);
+    let found = records(
+        repo,
+        &[&range],
+        &target.scope,
+        &target.label,
+        author,
+        ChangeOrder::Commit,
+    );
     found.map(|found| merge_records(&found)).unwrap_or_default()
 }
 
