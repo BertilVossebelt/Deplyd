@@ -4,6 +4,17 @@ The changes in each Deplyd release that affect how you use it, newest first. Dow
 and checksums are on the [GitHub releases page](https://github.com/BertilVossebelt/Deplyd/releases).
 
 <details markdown open>
+<summary>0.12.1 · 2026-12-17</summary>
+
+**Fixed**
+
+- A deploy job in a workflow that a called workflow calls in turn is found again. Before, Deplyd skipped those runs and reported an older deploy. See [Targets](auto-configuration.md#targets).
+- An `environment:` with an expression no longer drops the job as a deploy to another environment.
+- A working directory that starts with an expression, like `${{ inputs.environment }}/src/api`, now gives the scope `src/api`. See [Scope](auto-configuration.md#scope).
+
+</details>
+
+<details markdown>
 <summary>0.12.0 · 2026-12-04</summary>
 
 **Added**
