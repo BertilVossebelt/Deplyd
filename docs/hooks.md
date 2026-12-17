@@ -49,13 +49,14 @@ are local files.
 
 ## The included hooks
 
-Deplyd comes with four hooks in [hooks/](../hooks/). You can use them as they are, or
+Deplyd comes with ready-made hooks in [hooks/](../hooks/). You can use them as they are, or
 copy one and change it to your needs.
 
 | Script                    | Description                                             |
 |---------------------------|---------------------------------------------------------|
 | `notify.ps1`, `notify.sh` | a desktop notification on Windows, macOS or Linux       |
 | `slack.ps1`, `slack.sh`   | a Slack message per deploy, with the changes it shipped |
+| `linear.ps1`, `linear.sh` | moves the Linear issues of deployed changes to Done     |
 
 The installers do not install them, so download the one you want first. On macOS and
 Linux a `.sh` hook runs as itself, so it has to be executable.
@@ -152,6 +153,34 @@ channel, run `deplyd watch restart` so the watcher sees the new values.
 On a server, use `--at-boot` instead of `--background`. The watcher then comes back
 when the machine restarts, whether anyone logs in or not. See
 [At boot](watching.md#at-boot).
+
+### Linear
+
+`linear.ps1` and `linear.sh` move the Linear issues of each deployed change to Done.
+They act on `deploy.succeeded` in one environment, `production` unless you set
+`LINEAR_ENVIRONMENT`. They only act on targets whose [state](concepts.md#state) is
+`DEPLYD` or `VERIFIED`, and they leave reverted changes out.
+
+The hook finds the issues that Linear linked to the pull request through its GitHub
+integration, plus any issue key in the change's title, like `ACME-101`. Each issue
+moves to the first completed state of its team. An issue that is already completed or
+canceled stays as it is. `linear.sh` needs `jq` and `curl`.
+
+Create a personal API key in Linear under **Settings → Security & access**. On
+Windows, set it for your account and register the hook:
+
+```powershell
+[Environment]::SetEnvironmentVariable('LINEAR_API_KEY', 'lin_api_...', 'User')
+deplyd hooks add $HOME\linear.ps1
+deplyd watch --background --environment production
+```
+
+The watch only lists your own changes in a deploy event, so the hook only moves the
+issues of your changes. Add `--anyone` to move the issues of every change. On macOS
+and Linux, export the variable in your shell profile and use `linear.sh`.
+
+`deplyd hooks test` sends a made-up event with made-up pull requests, so Linear finds
+no issues for it. Watch a real deploy to see the hook work.
 
 ## Write your own
 

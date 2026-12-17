@@ -228,8 +228,9 @@ fn what_run_brought(
     let position = runs
         .iter()
         .position(|run| run.id == run_id && run.from_deployment == event.deployment)?;
+    let author = context.author.as_deref();
     let (deployed, earlier, lists) =
-        run::changes_of_run(context, repo, github, cache, runs, position, |_| {});
+        run::changes_of_run(context, repo, github, cache, runs, position, author, |_| {});
     // A refused look reads as nothing deployed. The next look pauses for it.
     if github.rate_limited().is_some() || deployed.targets.is_empty() {
         return None;

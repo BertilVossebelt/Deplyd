@@ -57,7 +57,7 @@ pub(crate) fn report_run(
     }
     let note = |line: &str| output.note(line);
     let (deployed, earlier, lists) =
-        changes_of_run(context, repo, github, cache, &runs, position, note);
+        changes_of_run(context, repo, github, cache, &runs, position, None, note);
     if let Some(wait) = github.rate_limited() {
         report_inputs::stop_for_spent_allowance(wait);
     }
@@ -81,8 +81,9 @@ pub(crate) fn report_run(
 }
 
 /// What one run brought to each target it deployed: the changes since that
-/// target's deploy before it. A list is None where there is no deploy before it
-/// among `runs`.
+/// target's deploy before it, by `author`, or by everyone when None. A list is
+/// None where there is no deploy before it among `runs`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn changes_of_run(
     context: &Context,
     repo: &Repo,
@@ -90,6 +91,7 @@ pub(crate) fn changes_of_run(
     cache: &mut deplyd_core::github::Cache,
     runs: &[deplyd_core::github::Run],
     position: usize,
+    author: Option<&str>,
     note: impl Fn(&str),
 ) -> (
     TargetSet,
@@ -116,7 +118,8 @@ pub(crate) fn changes_of_run(
             lists.push(None);
             continue;
         };
-        let mut entries = deplyd_core::change_lists::deployed_since(repo, &previous.sha, target);
+        let mut entries =
+            deplyd_core::change_lists::deployed_since(repo, &previous.sha, target, author);
         if context.group_merged_commits() {
             entries = deplyd_core::change_lists::group_deployed(
                 entries,
@@ -168,6 +171,7 @@ pub(crate) fn run_targets_json(
         targets_json.push(verdict::RunTargetJson {
             label: target.label.clone(),
             commit: target.sha.clone(),
+            state: target.state().to_string(),
             previous_commit: previous.map(|previous| previous.sha.clone()),
             previous_run_id: previous.map(|previous| previous.run_id),
             changes,
