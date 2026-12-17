@@ -220,9 +220,8 @@ fn normalise(text: &str) -> Vec<String> {
 }
 
 fn mask_token(token: &str) -> &str {
-    let is_sha = (7..=9).contains(&token.len())
-        && token.chars().all(|c| c.is_ascii_hexdigit())
-        && token.chars().any(|c| c.is_ascii_digit());
+    // A sandbox sha can be all letters, like bbbfdcb.
+    let is_sha = (7..=9).contains(&token.len()) && token.chars().all(|c| c.is_ascii_hexdigit());
     let is_date = token.len() == 10 && token.chars().all(|c| c.is_ascii_digit() || c == '-');
     let is_time = token.len() == 5 && token.as_bytes()[2] == b':';
     let is_path = token.contains('/') || token.contains('\\');
