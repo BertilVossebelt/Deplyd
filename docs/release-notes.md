@@ -4,9 +4,16 @@ The changes in each Deplyd release that affect how you use it, newest first. Dow
 and checksums are on the [GitHub releases page](https://github.com/BertilVossebelt/Deplyd/releases).
 
 <details markdown open>
-<summary>Unreleased</summary>
+<summary>0.13.0 · 2026-12-17</summary>
+
+**Added**
+
+- An example hook, `hooks/linear.sh` and `hooks/linear.ps1`, that moves the Linear issues of each deployed change to Done. See [Set up hooks](hooks.md#linear).
+- Each target in a `deploy.succeeded` event has a `state`: `deplyd`, `verified` or `uncertain`. See [Hook events](hook-events.md#what-a-deploy-shipped).
 
 **Changed**
+
+- The `changes` in a `deploy.succeeded` event are now only those by the author the watch follows, or by everyone with `--anyone`.
 
 - A watch no longer sends `change.live` events. A `deploy.succeeded` event lists the changes the deploy brought in `targets`, and the terminal output prints them under the deploy. See [Hook events](hook-events.md#what-a-deploy-shipped).
 - When the deploy before is not among the runs read, `previousCommit` and `changes` now come from the commit the watch saw on its last look, instead of `null`.
