@@ -1,0 +1,9 @@
+name: Deploy production
+on:
+  workflow_dispatch:
+jobs:
+  deploy:
+    name: Deploy
+    uses: ./.github/workflows/deploy-combined.yml
+    with:
+      environment: production
