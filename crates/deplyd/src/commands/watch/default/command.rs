@@ -8,7 +8,6 @@ use crate::command_line;
 use crate::commands::hooks;
 use crate::commands::status::run;
 use crate::report_inputs;
-use crate::terminal;
 use crate::terminal::Output;
 use crate::terminal::WebBase;
 use deplyd_core::command_context::Context;
@@ -17,6 +16,7 @@ use deplyd_core::git::Repo;
 use deplyd_core::github::GitHub;
 use deplyd_core::targets::{self, TargetSet};
 use deplyd_core::verdict;
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -31,7 +31,6 @@ pub(crate) fn watch_loop(
     cache: &mut deplyd_core::github::Cache,
     web: &WebBase,
     options: &command_line::Options,
-    depth: usize,
     first: (Vec<deplyd_core::github::Run>, TargetSet, i64),
     plan: watch_length_and_interval::WatchPlan,
     // Set when this is the detached copy, so it can stamp its own record and
@@ -67,27 +66,6 @@ pub(crate) fn watch_loop(
     let _ = repo.fetch_again();
 
     loop {
-        let mut report = match deplyd_core::change_lists::status(
-            repo,
-            &targets.targets,
-            context.author.as_deref(),
-            usize::MAX,
-            0,
-            depth,
-        ) {
-            Ok(report) => report,
-            Err(error) => terminal::stop(&error.to_string(), &[]),
-        };
-        if context.group_merged_commits() {
-            report.group_merged_pull_requests(
-                repo,
-                &targets.targets,
-                context.sync_branches(),
-                github,
-                cache,
-            );
-        }
-
         // Asked before the events: a refused look saw an empty GitHub, and
         // treating that as the truth reports everything gone, then new.
         if let Some(wait) = github.rate_limited() {
@@ -114,7 +92,7 @@ pub(crate) fn watch_loop(
             continue;
         }
 
-        let snapshot = snapshot_of(&runs, &targets, &report);
+        let mut snapshot = snapshot_of(&runs, &targets);
         // A look that could not read is neither news nor a baseline.
         let whole = look_was_whole(github, repo);
         if whole && let Some(since) = announce_after.take() {
@@ -126,18 +104,33 @@ pub(crate) fn watch_loop(
             // Read every look, so hooks added or removed since the watcher
             // started count too.
             hooks::reread_hooks(&mut hooks, &mut settings_unread);
-            for mut event in deplyd_core::watching::events_between_looks::changes(
+            let events = deplyd_core::watching::events_between_looks::changes(
                 before,
                 &snapshot,
                 &context.environment,
-            ) {
-                let wanted = options.json || !hooks.is_empty();
-                if wanted
-                    && event.kind
-                        == deplyd_core::watching::events_between_looks::Kind::DeploySucceeded
+            );
+            for mut event in events {
+                if event.kind == deplyd_core::watching::events_between_looks::Kind::DeploySucceeded
                 {
-                    event.targets =
-                        what_run_brought(context, repo, github, cache, web, &runs, &event);
+                    event.targets = what_run_brought(
+                        context,
+                        repo,
+                        github,
+                        cache,
+                        web,
+                        &runs,
+                        &before.target_commits,
+                        &event,
+                    );
+                    // Without its changes the event is incomplete, so the next look sends it.
+                    if github.rate_limited().is_some() {
+                        deplyd_core::watching::events_between_looks::hold_back(
+                            &mut snapshot,
+                            before,
+                            &event,
+                        );
+                        continue;
+                    }
                 }
                 print::watch_event(&event, options.json, web);
                 hooks::kick_hooks(&hooks, &event, &mut record, options.json);
@@ -215,6 +208,7 @@ pub(crate) fn watch_loop(
 
 /// What a run the watcher saw succeed brought, for its event. None when it cannot
 /// be told whole: the allowance ran out, or the run deployed no known target.
+#[allow(clippy::too_many_arguments)]
 fn what_run_brought(
     context: &Context,
     repo: &Repo,
@@ -222,6 +216,7 @@ fn what_run_brought(
     cache: &mut deplyd_core::github::Cache,
     web: &WebBase,
     runs: &[deplyd_core::github::Run],
+    remembered: &BTreeMap<String, String>,
     event: &deplyd_core::watching::events_between_looks::Event,
 ) -> Option<Vec<verdict::RunTargetJson>> {
     let run_id: u64 = event.id.parse().ok()?;
@@ -229,15 +224,23 @@ fn what_run_brought(
         .iter()
         .position(|run| run.id == run_id && run.from_deployment == event.deployment)?;
     let author = context.author.as_deref();
-    let (deployed, earlier, lists) =
-        run::changes_of_run(context, repo, github, cache, runs, position, author, |_| {});
+    let (deployed, earlier, lists) = run::changes_of_run(
+        context,
+        repo,
+        github,
+        cache,
+        runs,
+        position,
+        author,
+        remembered,
+        |_| {},
+    );
     // A refused look reads as nothing deployed. The next look pauses for it.
     if github.rate_limited().is_some() || deployed.targets.is_empty() {
         return None;
     }
-    Some(run::run_targets_json(
-        repo, web, &deployed, &earlier, &lists,
-    ))
+    let targets_json = run::run_targets_json(repo, web, &deployed, &earlier, remembered, &lists);
+    Some(targets_json)
 }
 
 /// Waits, without going quiet.
@@ -322,7 +325,6 @@ fn look_was_whole(github: &GitHub, repo: &Repo) -> bool {
 fn snapshot_of(
     runs: &[deplyd_core::github::Run],
     targets: &TargetSet,
-    report: &deplyd_core::change_lists::Status,
 ) -> deplyd_core::watching::events_between_looks::Snapshot {
     let label_for = |run: &deplyd_core::github::Run| {
         targets
@@ -358,20 +360,10 @@ fn snapshot_of(
                 )
             })
             .collect(),
-        live: report
-            .live
+        target_commits: targets
+            .targets
             .iter()
-            .map(|entry| {
-                (
-                    entry.sha.clone(),
-                    deplyd_core::watching::events_between_looks::LiveChange {
-                        id: entry.id.clone(),
-                        title: entry.title.clone(),
-                        author: entry.author.clone(),
-                        label: entry.label.clone(),
-                    },
-                )
-            })
+            .map(|target| (target.label.clone(), target.sha.clone()))
             .collect(),
     }
 }

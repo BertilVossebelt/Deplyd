@@ -87,8 +87,8 @@ event holds.
 
 ## 4. React to one kind of event
 
-A watch sends four kinds of events: `deploy.started`, `deploy.succeeded`,
-`deploy.failed` and `change.live`. Most hooks only care about some of them. Change
+A watch sends three kinds of events: `deploy.started`, `deploy.succeeded` and
+`deploy.failed`. Most hooks only care about some of them. Change
 the script so it only reacts to `deploy.succeeded`, and writes a sentence with the
 event's `environment`.
 

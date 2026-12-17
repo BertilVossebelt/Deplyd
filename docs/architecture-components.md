@@ -73,7 +73,7 @@ look before. Each difference becomes an event, like a deploy that succeeded.
 ![The watch loop](images/diagrams/watch-dark.svg#only-dark)
 
 - [`events_between_looks`](../crates/deplyd-core/src/watching/events_between_looks.rs) compares two snapshots and returns
-  events: `deploy.started`, `deploy.succeeded`, `deploy.failed` and `change.live`.
+  events: `deploy.started`, `deploy.succeeded` and `deploy.failed`.
   It does not poll, wait or print, so it is tested without a network or a clock.
 - The CLI owns the loop, the waiting and the pauses for the rate limit.
 - A hook gets each event as JSON on stdin. The gateway starts it without a shell command

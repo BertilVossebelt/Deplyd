@@ -1,7 +1,7 @@
 # Set up hooks
 
-A hook is your own script that a watch runs when something happens. For example when
-a deploy starts, succeeds or fails, or when a change goes live. Use hooks to send a
+A hook is your own script that a watch runs when something happens: when a deploy
+starts, succeeds or fails. Use hooks to send a
 desktop notification, post in Slack, or start anything else that should follow a
 deploy.
 

@@ -62,24 +62,31 @@ pub fn watch_event(
         deplyd_core::watching::events_between_looks::Kind::DeployStarted => (mark.dot, DIM),
         deplyd_core::watching::events_between_looks::Kind::DeploySucceeded => (mark.ok, OK),
         deplyd_core::watching::events_between_looks::Kind::DeployFailed => (mark.bad, BAD),
-        deplyd_core::watching::events_between_looks::Kind::ChangeLive => (mark.ok, OK),
     };
 
     let linked = terminal::link(&event.id, &event.url);
-    let who = if event.author.is_empty() {
-        String::new()
-    } else {
-        format!("  {DIM}{}{DIM:#}", terminal::clean(&event.author))
-    };
     let _ = web;
 
     println!(
-        "  {DIM}{}{DIM:#}  {colour}{glyph} {:<8}{colour:#}  {BOLD}{}{BOLD:#}  {linked}  {}{who}",
+        "  {DIM}{}{DIM:#}  {colour}{glyph} {:<8}{colour:#}  {BOLD}{}{BOLD:#}  {linked}  {}",
         now_hms(),
         event.kind.as_str().split('.').next_back().unwrap_or(""),
         terminal::clean(&event.label),
         terminal::clean(&event.title)
     );
+    let changes = event
+        .targets
+        .iter()
+        .flatten()
+        .flat_map(|target| target.changes.iter().flatten());
+    for change in changes {
+        let linked = terminal::link(&change.id, &change.url);
+        println!(
+            "              {linked}  {}  {DIM}{}{DIM:#}",
+            terminal::clean(&change.title),
+            terminal::clean(&change.author)
+        );
+    }
     let _ = std::io::stdout().flush();
 }
 

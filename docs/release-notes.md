@@ -4,6 +4,17 @@ The changes in each Deplyd release that affect how you use it, newest first. Dow
 and checksums are on the [GitHub releases page](https://github.com/BertilVossebelt/Deplyd/releases).
 
 <details markdown open>
+<summary>Unreleased</summary>
+
+**Changed**
+
+- A watch no longer sends `change.live` events. A `deploy.succeeded` event lists the changes the deploy brought in `targets`, and the terminal output prints them under the deploy. See [Hook events](hook-events.md#what-a-deploy-shipped).
+- When the deploy before is not among the runs read, `previousCommit` and `changes` now come from the commit the watch saw on its last look, instead of `null`.
+- A `deploy.succeeded` that hits the rate limit is sent on the next look, with its changes, instead of without them.
+
+</details>
+
+<details markdown>
 <summary>0.12.1 · 2026-12-17</summary>
 
 **Fixed**

@@ -8,7 +8,6 @@ fn the_kind_in_json_is_the_dotted_name_hooks_match_on() {
         Kind::DeployStarted,
         Kind::DeploySucceeded,
         Kind::DeployFailed,
-        Kind::ChangeLive,
     ] {
         assert_eq!(
             serde_json::to_string(&kind).unwrap(),
@@ -33,7 +32,7 @@ fn run(status: &str, conclusion: Option<&str>) -> RunState {
     }
 }
 
-fn snapshot(runs: &[(u64, RunState)], live: &[(&str, &str)]) -> Snapshot {
+fn snapshot(runs: &[(u64, RunState)]) -> Snapshot {
     Snapshot {
         runs: runs
             .iter()
@@ -46,20 +45,7 @@ fn snapshot(runs: &[(u64, RunState)], live: &[(&str, &str)]) -> Snapshot {
                 (key, run.clone())
             })
             .collect(),
-        live: live
-            .iter()
-            .map(|(sha, id)| {
-                (
-                    (*sha).to_string(),
-                    LiveChange {
-                        id: (*id).to_string(),
-                        title: "a change".into(),
-                        author: "Ada".into(),
-                        label: "API".into(),
-                    },
-                )
-            })
-            .collect(),
+        target_commits: BTreeMap::new(),
     }
 }
 
@@ -69,7 +55,7 @@ fn a_restart_announces_only_runs_updated_after_the_last_look() {
     older.updated_at = "2026-11-28T10:00:00Z".into();
     let mut newer = run("completed", Some("failure"));
     newer.updated_at = "2026-11-28T12:00:00Z".into();
-    let look = snapshot(&[(1, older), (2, newer)], &[("abc1234", "PR #1")]);
+    let look = snapshot(&[(1, older), (2, newer)]);
     let since: jiff::Timestamp = "2026-11-28T11:00:00Z".parse().unwrap();
 
     let baseline = baseline_before(&look, since.as_second());
@@ -109,17 +95,14 @@ fn a_duration_too_long_to_count_is_refused_not_a_panic() {
 
 #[test]
 fn nothing_happening_is_no_events() {
-    let one = snapshot(
-        &[(1, run("completed", Some("success")))],
-        &[("aaa", "PR #1")],
-    );
+    let one = snapshot(&[(1, run("completed", Some("success")))]);
     assert!(changes(&one, &one, "production").is_empty());
 }
 
 #[test]
 fn a_run_that_appears_unfinished_has_started() {
     let before = Snapshot::default();
-    let after = snapshot(&[(1, run("in_progress", None))], &[]);
+    let after = snapshot(&[(1, run("in_progress", None))]);
 
     let events = changes(&before, &after, "production");
     assert_eq!(events.len(), 1);
@@ -129,8 +112,8 @@ fn a_run_that_appears_unfinished_has_started() {
 
 #[test]
 fn a_run_finishing_is_reported_once() {
-    let before = snapshot(&[(1, run("in_progress", None))], &[]);
-    let after = snapshot(&[(1, run("completed", Some("success")))], &[]);
+    let before = snapshot(&[(1, run("in_progress", None))]);
+    let after = snapshot(&[(1, run("completed", Some("success")))]);
 
     let events = changes(&before, &after, "production");
     assert_eq!(events.len(), 1);
@@ -144,7 +127,7 @@ fn a_run_finishing_is_reported_once() {
 #[test]
 fn a_short_run_seen_only_once_still_reports_how_it_ended() {
     // Polling can miss the start entirely; saying nothing is worse.
-    let after = snapshot(&[(7, run("completed", Some("failure")))], &[]);
+    let after = snapshot(&[(7, run("completed", Some("failure")))]);
     let events = changes(&Snapshot::default(), &after, "production");
 
     assert_eq!(events.len(), 1);
@@ -154,22 +137,9 @@ fn a_short_run_seen_only_once_still_reports_how_it_ended() {
 
 #[test]
 fn a_conclusion_that_is_not_failure_says_which_it_was() {
-    let after = snapshot(&[(7, run("completed", Some("cancelled")))], &[]);
+    let after = snapshot(&[(7, run("completed", Some("cancelled")))]);
     let events = changes(&Snapshot::default(), &after, "production");
     assert_eq!(events[0].title, "deploy cancelled");
-}
-
-#[test]
-fn a_change_appearing_live_is_an_event() {
-    let before = snapshot(&[], &[("aaa", "PR #1")]);
-    let after = snapshot(&[], &[("aaa", "PR #1"), ("bbb", "PR #2")]);
-
-    let events = changes(&before, &after, "production");
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].kind, Kind::ChangeLive);
-    assert_eq!(events[0].id, "PR #2");
-    assert_eq!(events[0].author, "Ada");
-    assert_eq!(events[0].environment, "production");
 }
 
 #[test]
@@ -199,25 +169,13 @@ fn a_run_and_a_deployment_with_the_same_id_are_two_deploys() {
 }
 
 #[test]
-fn a_change_dropping_out_is_not_an_event() {
-    // A narrower -E or a rolled back deploy can shrink the list. Announcing
-    // that would read as "your change was undone".
-    let before = snapshot(&[], &[("aaa", "PR #1"), ("bbb", "PR #2")]);
-    let after = snapshot(&[], &[("aaa", "PR #1")]);
-    assert!(changes(&before, &after, "production").is_empty());
-}
-
-#[test]
 fn a_run_that_drops_out_and_comes_back_is_not_news_again() {
-    let first = snapshot(&[(1, run("completed", Some("success")))], &[]);
-    let gone = snapshot(&[(2, run("completed", Some("success")))], &[]);
-    let back = snapshot(
-        &[
-            (1, run("completed", Some("success"))),
-            (2, run("completed", Some("success"))),
-        ],
-        &[],
-    );
+    let first = snapshot(&[(1, run("completed", Some("success")))]);
+    let gone = snapshot(&[(2, run("completed", Some("success")))]);
+    let back = snapshot(&[
+        (1, run("completed", Some("success"))),
+        (2, run("completed", Some("success"))),
+    ]);
 
     let kept = remember(Some(first), gone);
     assert!(changes(&kept, &back, "production").is_empty());
@@ -225,7 +183,7 @@ fn a_run_that_drops_out_and_comes_back_is_not_news_again() {
 
 #[test]
 fn a_re_run_is_a_new_deploy() {
-    let before = snapshot(&[(1, run("completed", Some("success")))], &[]);
+    let before = snapshot(&[(1, run("completed", Some("success")))]);
     let mut after = Snapshot::default();
     let again = RunKey {
         deployment: false,
@@ -260,4 +218,20 @@ fn what_is_remembered_is_bounded_and_drops_the_oldest() {
         !kept.runs.keys().any(|key| key.id < 10),
         "the oldest go first"
     );
+}
+
+#[test]
+fn a_held_back_deploy_is_announced_by_the_next_look() {
+    let before = snapshot(&[(1, run("in_progress", None))]);
+    let mut look = snapshot(&[(1, run("completed", Some("success")))]);
+    let events = changes(&before, &look, "production");
+    assert_eq!(events[0].kind, Kind::DeploySucceeded);
+
+    hold_back(&mut look, &before, &events[0]);
+    let kept = remember(Some(before), look);
+    let next = snapshot(&[(1, run("completed", Some("success")))]);
+
+    let again = changes(&kept, &next, "production");
+    assert_eq!(again.len(), 1, "got {again:?}");
+    assert_eq!(again[0].kind, Kind::DeploySucceeded);
 }

@@ -434,7 +434,6 @@ fn main() -> ExitCode {
             &mut cache,
             &web,
             &options,
-            depth,
             (runs, targets, looked_at),
             plan,
             record,
