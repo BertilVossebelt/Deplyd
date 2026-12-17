@@ -279,6 +279,53 @@ pub(super) fn group_by_pull_request(
     grouped
 }
 
+/// Puts the pull request's number, title and author on the row of the merge commit
+/// that merged it. With `only_authored`, drops rows that hold none of the `authored` commits.
+pub(super) fn name_merge_rows(
+    entries: Vec<Entry>,
+    merged: &[MergedPullRequest],
+    authored: &[Record],
+    only_authored: bool,
+) -> Vec<Entry> {
+    let by_merge: HashMap<&str, &MergedPullRequest> = merged
+        .iter()
+        .map(|pull_request| (pull_request.sha.as_str(), pull_request))
+        .collect();
+    let by_commit: HashMap<&str, &Record> = authored
+        .iter()
+        .map(|record| (record.sha.as_str(), record))
+        .collect();
+
+    entries
+        .into_iter()
+        .filter_map(|entry| {
+            let Some(pull_request) = by_merge.get(entry.sha.as_str()) else {
+                let keep = !only_authored || by_commit.contains_key(entry.sha.as_str());
+                return keep.then_some(entry);
+            };
+
+            let length = entry.sha.len();
+            let newest = pull_request
+                .commits
+                .iter()
+                .filter_map(|commit| by_commit.get(commit.get(..length).unwrap_or(commit)))
+                .max_by_key(|record| record.when);
+            if only_authored && newest.is_none() {
+                return None;
+            }
+
+            let author = newest.map_or(entry.author.clone(), |record| record.author.clone());
+            Some(Entry {
+                id: format!("PR #{}", pull_request.number),
+                pull_request: Some(pull_request.number),
+                title: pull_request.title.clone(),
+                author,
+                ..entry
+            })
+        })
+        .collect()
+}
+
 /// Leaves out pull requests opened from a sync branch. A squash-merged sync carries
 /// other people's changes under one author, and repeats rows already listed.
 pub fn hide_sync_pull_requests(

@@ -43,6 +43,8 @@ pub struct Settings {
     pub take: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skip: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sort: Option<crate::change_lists::ChangeOrder>,
     /// Scripts to kick when a watcher sees something happen, in the order they
     /// were added. What they do is the user's business.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

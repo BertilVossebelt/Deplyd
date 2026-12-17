@@ -6,6 +6,7 @@
 
 use clap::builder::styling::Styles;
 use clap::{Args, Parser, Subcommand};
+use deplyd_core::change_lists::ChangeOrder;
 
 use crate::terminal;
 
@@ -112,6 +113,10 @@ pub struct PageOptions {
     /// Skip this many, for paging
     #[arg(short = 'S', long = "skip", global = true, value_name = "N")]
     pub skip: Option<u32>,
+
+    /// Order of the changes: commit (newest commit) or merged (when it landed)
+    #[arg(long = "sort", global = true, value_name = "ORDER")]
+    pub sort: Option<ChangeOrder>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -204,9 +209,9 @@ pub enum Command {
         action: HookAction,
     },
 
-    /// Keep a default author, environment, repo, depth, take, skip or every
+    /// Keep a default author, environment, repo, depth, take, skip, sort or every
     Remember {
-        /// author, environment, repo, depth, take, skip or every
+        /// author, environment, repo, depth, take, skip, sort or every
         what: Option<String>,
         /// The value to remember, or reset to forget it
         value: Option<String>,
@@ -395,6 +400,7 @@ pub struct Options {
     pub look_back: Option<u32>,
     pub take: Option<u32>,
     pub skip: Option<u32>,
+    pub sort: Option<ChangeOrder>,
     pub repo_path: Option<String>,
     pub json: bool,
     pub force: bool,
@@ -427,6 +433,7 @@ impl Command {
             Command::Status { options, page, .. } => Options {
                 take: page.take,
                 skip: page.skip,
+                sort: page.sort,
                 ..Options::from_report(options)
             },
             Command::Watch { options, .. } => Options::from_report(options),

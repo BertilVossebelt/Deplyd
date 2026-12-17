@@ -196,6 +196,7 @@ fn main() -> ExitCode {
         .or(settings.take)
         .unwrap_or(command_line::DEFAULT_TAKE);
     let skip = options.skip.or(settings.skip).unwrap_or(0);
+    let order = options.sort.or(settings.sort).unwrap_or_default();
 
     let mut context = match Context::build(repo.root(), author.clone(), settings.clone()) {
         Ok(context) => context,
@@ -463,6 +464,7 @@ fn main() -> ExitCode {
             &options,
             &targets,
             (depth, take, skip),
+            order,
         ),
     }
 }

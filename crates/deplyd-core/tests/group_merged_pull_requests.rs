@@ -129,8 +129,16 @@ fn the_commits_of_a_merged_pull_request_become_one_row() {
     let sync_branches = vec!["production".to_string()];
     let temp = TempCache::new("merged-pr");
 
-    let mut report =
-        deplyd_core::change_lists::status(&repo, &targets, None, 50, 0, 200).expect("status");
+    let mut report = deplyd_core::change_lists::status(
+        &repo,
+        &targets,
+        None,
+        50,
+        0,
+        200,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("status");
     let mut cache = temp.open();
     report.group_merged_pull_requests(&repo, &targets, &sync_branches, &github(), &mut cache);
 
@@ -168,8 +176,16 @@ fn without_the_setting_each_commit_keeps_its_row() {
     let repo = Repo::discover(&sandbox.path()).expect("repo");
     let targets = [target(&sandbox.head())];
 
-    let report =
-        deplyd_core::change_lists::status(&repo, &targets, None, 50, 0, 200).expect("status");
+    let report = deplyd_core::change_lists::status(
+        &repo,
+        &targets,
+        None,
+        50,
+        0,
+        200,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("status");
     let titles: Vec<&str> = report
         .live
         .iter()
@@ -188,8 +204,16 @@ fn a_disabled_cache_still_groups() {
     let repo = Repo::discover(&sandbox.path()).expect("repo");
     let targets = [target(&sandbox.head())];
 
-    let mut report =
-        deplyd_core::change_lists::status(&repo, &targets, None, 50, 0, 200).expect("status");
+    let mut report = deplyd_core::change_lists::status(
+        &repo,
+        &targets,
+        None,
+        50,
+        0,
+        200,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("status");
     report.group_merged_pull_requests(&repo, &targets, &[], &github(), &mut Cache::disabled());
     let found: Vec<&str> = report.live.iter().map(|entry| entry.id.as_str()).collect();
     assert!(found.contains(&"PR #7"), "got {found:?}");
@@ -209,8 +233,16 @@ fn a_merge_with_the_pull_request_title_as_subject_becomes_one_row() {
         .pull_request(8, &pr_from(8, "production"));
     let github = GitHub::new(Box::new(stub), "acme".into(), "widgets".into());
 
-    let mut report =
-        deplyd_core::change_lists::status(&repo, &targets, None, 50, 0, 200).expect("status");
+    let mut report = deplyd_core::change_lists::status(
+        &repo,
+        &targets,
+        None,
+        50,
+        0,
+        200,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("status");
     let mut cache = Cache::disabled();
     report.group_merged_pull_requests(&repo, &targets, &sync_branches, &github, &mut cache);
 
@@ -229,8 +261,16 @@ fn a_titled_merge_with_an_unknown_branch_claims_nothing() {
     let targets = [target(&sandbox.head())];
     let sync_branches = vec!["production".to_string()];
 
-    let mut report =
-        deplyd_core::change_lists::status(&repo, &targets, None, 50, 0, 200).expect("status");
+    let mut report = deplyd_core::change_lists::status(
+        &repo,
+        &targets,
+        None,
+        50,
+        0,
+        200,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("status");
     let mut cache = Cache::disabled();
     report.group_merged_pull_requests(&repo, &targets, &sync_branches, &github(), &mut cache);
 
@@ -269,8 +309,16 @@ fn github_names_the_pull_request_of_a_merge_whose_subject_does_not() {
     );
     let temp = TempCache::new("unnamed-pr");
 
-    let mut report =
-        deplyd_core::change_lists::status(&repo, &targets, None, 50, 0, 200).expect("status");
+    let mut report = deplyd_core::change_lists::status(
+        &repo,
+        &targets,
+        None,
+        50,
+        0,
+        200,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("status");
     let mut cache = temp.open();
     report.group_merged_pull_requests(&repo, &targets, &sync_branches, &github, &mut cache);
 
@@ -281,8 +329,16 @@ fn github_names_the_pull_request_of_a_merge_whose_subject_does_not() {
 
     // Both answers are kept, the empty one too, so a second run asks nothing.
     let asked = stub.asked_for().len();
-    let mut report =
-        deplyd_core::change_lists::status(&repo, &targets, None, 50, 0, 200).expect("status");
+    let mut report = deplyd_core::change_lists::status(
+        &repo,
+        &targets,
+        None,
+        50,
+        0,
+        200,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("status");
     let mut cache = temp.open();
     report.group_merged_pull_requests(&repo, &targets, &sync_branches, &github, &mut cache);
     assert_eq!(ids(&report)[1], ("PR #7", "Add the widget"));
@@ -297,8 +353,16 @@ fn grouping_reads_only_as_far_back_as_the_page_needs() {
     let targets = [target(&sandbox.head())];
     let sync_branches = vec!["production".to_string()];
 
-    let mut report =
-        deplyd_core::change_lists::status(&repo, &targets, None, 1, 1, 200).expect("status");
+    let mut report = deplyd_core::change_lists::status(
+        &repo,
+        &targets,
+        None,
+        1,
+        1,
+        200,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("status");
     report.group_merged_pull_requests(
         &repo,
         &targets,
@@ -325,8 +389,16 @@ fn an_unnamed_merge_github_cannot_answer_for_keeps_its_rows() {
     let repo = Repo::discover(&sandbox.path()).expect("repo");
     let targets = [target(&sandbox.head())];
 
-    let mut report =
-        deplyd_core::change_lists::status(&repo, &targets, None, 50, 0, 200).expect("status");
+    let mut report = deplyd_core::change_lists::status(
+        &repo,
+        &targets,
+        None,
+        50,
+        0,
+        200,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    )
+    .expect("status");
     report.group_merged_pull_requests(&repo, &targets, &[], &github(), &mut Cache::disabled());
 
     let titles: Vec<&str> = report
@@ -338,4 +410,64 @@ fn an_unnamed_merge_github_cannot_answer_for_keeps_its_rows() {
         titles,
         ["direct", "second step", "first step", "hotfix", "base"]
     );
+}
+
+#[test]
+fn the_merged_order_lists_a_pull_request_where_it_landed() {
+    let sandbox = Sandbox::new("merged-order");
+    history(&sandbox);
+    let repo = Repo::discover(&sandbox.path()).expect("repo");
+    let targets = [target(&sandbox.head())];
+    let sync_branches = vec!["production".to_string()];
+    let temp = TempCache::new("merged-order");
+    let order = deplyd_core::change_lists::ChangeOrder::Merged;
+
+    let mut report = deplyd_core::change_lists::status(&repo, &targets, None, 50, 0, 200, order)
+        .expect("status");
+    let mut cache = temp.open();
+    report.name_merge_rows(&repo, &targets, &sync_branches, &github(), &mut cache);
+
+    // The widget's commits are older than the direct commit, but it was merged later.
+    let direct = sandbox.short(&sandbox.head_of("main~1^1"));
+    let base = sandbox.short(&sandbox.head_of("main~1^1~1"));
+    assert_eq!(
+        ids(&report),
+        [
+            ("PR #7", "Add the widget"),
+            (direct.as_str(), "direct"),
+            (base.as_str(), "base"),
+        ]
+    );
+}
+
+#[test]
+fn the_merged_order_matches_the_author_of_the_commits_not_of_the_merge() {
+    let sandbox = Sandbox::new("merged-order-author");
+    sandbox.commit_at("base.txt", "base", "base", "2026-01-01T10:00:00+00:00");
+    sandbox.branch("feature/widget");
+    sandbox.set_config("user.name", "Grace Hopper");
+    sandbox.commit_at("a.txt", "a", "first step", "2026-01-01T12:00:00+00:00");
+    sandbox.set_config("user.name", "Ada Lovelace");
+    sandbox.switch("main");
+    sandbox.commit_at("c.txt", "c", "direct", "2026-01-01T14:00:00+00:00");
+    sandbox.merge_pull_request(
+        7,
+        "feature/widget",
+        "Add the widget",
+        "2026-01-01T15:00:00+00:00",
+    );
+    let repo = Repo::discover(&sandbox.path()).expect("repo");
+    let targets = [target(&sandbox.head())];
+    let temp = TempCache::new("merged-order-author");
+    let order = deplyd_core::change_lists::ChangeOrder::Merged;
+
+    // Ada merged the widget, but Grace wrote it.
+    let mut report =
+        deplyd_core::change_lists::status(&repo, &targets, Some("Grace"), 50, 0, 200, order)
+            .expect("status");
+    let mut cache = temp.open();
+    report.name_merge_rows(&repo, &targets, &[], &github(), &mut cache);
+
+    assert_eq!(ids(&report), [("PR #7", "Add the widget")]);
+    assert_eq!(report.live[0].author, "Grace Hopper");
 }
