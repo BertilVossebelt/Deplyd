@@ -44,7 +44,7 @@ before it.
 |-----------|------------------------------------------------------------------------|
 | `decide`  | Works out the version, and whether it has been released already        |
 | `guard`   | `cargo fmt --check`, `clippy -D warnings`, `cargo test`, then `deplyd check` on the built binary |
-| `build`   | Five targets, each archived and uploaded as an artifact                |
+| `build`   | Five targets in four jobs, each archived and uploaded as an artifact. Both macOS targets share one job, so a release waits for one macOS runner |
 | `publish` | Checksums, Sigstore attestation, checks it verifies, creates the tag and the release |
 
 `decide` compares the version against the releases that exist. A merge that left it
