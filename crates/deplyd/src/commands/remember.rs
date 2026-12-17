@@ -3,6 +3,7 @@
 use crate::commands::watch::default::FASTEST_LOOK;
 use crate::terminal;
 use anstream::println;
+use deplyd_core::change_lists::ChangeOrder;
 use deplyd_core::settings::Settings;
 use std::path::PathBuf;
 
@@ -14,6 +15,7 @@ pub(crate) fn remember(settings: &mut Settings, what: Option<&str>, value: Optio
         "deplyd remember every 5m".to_string(),
         "deplyd remember depth 500".to_string(),
         "deplyd remember take 20".to_string(),
+        "deplyd remember sort merged".to_string(),
         "deplyd remember author reset".to_string(),
     ];
 
@@ -35,6 +37,7 @@ pub(crate) fn remember(settings: &mut Settings, what: Option<&str>, value: Optio
         "depth" if reset => settings.depth = None,
         "take" if reset => settings.take = None,
         "skip" if reset => settings.skip = None,
+        "sort" if reset => settings.sort = None,
         "repo" if reset => settings.repo_path = None,
         "author" => settings.author = Some(value.to_string()),
         "environment" => settings.environment = Some(value.to_string()),
@@ -76,6 +79,10 @@ pub(crate) fn remember(settings: &mut Settings, what: Option<&str>, value: Optio
                 &format!("Skip is a whole number of changes, not '{value}'."),
                 &["deplyd remember skip 10".into()],
             ),
+        },
+        "sort" => match value.parse::<ChangeOrder>() {
+            Ok(order) => settings.sort = Some(order),
+            Err(message) => terminal::stop(&message, &["deplyd remember sort merged".into()]),
         },
         "repo" => {
             let path = PathBuf::from(value);
@@ -126,6 +133,9 @@ pub(crate) fn remember(settings: &mut Settings, what: Option<&str>, value: Optio
             }
             if let Some(skip) = settings.skip {
                 println!("  skip = {skip}");
+            }
+            if let Some(order) = settings.sort {
+                println!("  sort = {order}");
             }
         }
         Err(error) => terminal::stop(&format!("Could not save settings: {error}"), &[]),

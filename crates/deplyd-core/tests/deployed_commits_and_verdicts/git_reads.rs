@@ -63,8 +63,16 @@ fn an_empty_author_is_refused() {
     // git log --author='' matches everyone, reporting the team's work as one
     // person's. Asking for everyone is spelled None.
     let world = World::new("empty-author", PLAIN_WORKFLOW);
-    let records =
-        |author| deplyd_core::change_lists::records(&world.repo, &["HEAD"], &[], "API", author);
+    let records = |author| {
+        deplyd_core::change_lists::records(
+            &world.repo,
+            &["HEAD"],
+            &[],
+            "API",
+            author,
+            deplyd_core::change_lists::ChangeOrder::Commit,
+        )
+    };
     assert!(records(Some("   ")).is_err());
     assert!(records(None).is_ok());
 }
@@ -74,7 +82,14 @@ fn a_git_log_that_failed_is_a_missed_read_not_an_empty_history() {
     let world = World::new("log-failed", PLAIN_WORKFLOW);
     let unknown = "0".repeat(40);
 
-    let found = deplyd_core::change_lists::records(&world.repo, &[&unknown], &[], "API", None);
+    let found = deplyd_core::change_lists::records(
+        &world.repo,
+        &[&unknown],
+        &[],
+        "API",
+        None,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    );
     assert!(found.expect("not an author problem").is_empty());
     assert!(
         world.repo.missed_a_read(),
@@ -82,7 +97,14 @@ fn a_git_log_that_failed_is_a_missed_read_not_an_empty_history() {
     );
     assert!(!world.repo.missed_a_read(), "asking clears it");
 
-    let found = deplyd_core::change_lists::records(&world.repo, &["HEAD"], &[], "API", None);
+    let found = deplyd_core::change_lists::records(
+        &world.repo,
+        &["HEAD"],
+        &[],
+        "API",
+        None,
+        deplyd_core::change_lists::ChangeOrder::Commit,
+    );
     assert_eq!(found.expect("records").len(), 1);
     assert!(!world.repo.missed_a_read());
 }

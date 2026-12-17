@@ -59,14 +59,19 @@ pub fn records(
     scope: &[String],
     label: &str,
     author: Option<&str>,
+    order: ChangeOrder,
 ) -> Result<Vec<Record>, NoAuthor> {
     if author.is_some_and(|name| name.trim().is_empty()) {
         return Err(NoAuthor);
     }
 
-    // Without --full-history a path filter follows one side of a merge, which hid
-    // everything merged into main from a staging deploy that pulled main in.
-    let mut args: Vec<&str> = vec!["--no-merges", "--full-history"];
+    let mut args: Vec<&str> = match order {
+        // Without --full-history a path filter follows one side of a merge, which hid
+        // everything merged into main from a staging deploy that pulled main in.
+        ChangeOrder::Commit => vec!["--no-merges", "--full-history"],
+        // The branch's own history: a merged pull request is one row, its merge commit.
+        ChangeOrder::Merged => vec!["--first-parent"],
+    };
     if let Some(name) = author {
         // An author is a name, not a pattern: "Ada [Team]" is an invalid regex,
         // and git failing read as "no changes".
@@ -214,6 +219,8 @@ pub struct Status {
     pub reverted: Vec<String>,
     pub skip: usize,
     pub take: usize,
+    /// For the merged order: the author's commits, to match the merges they came in by.
+    pub authored: Vec<Record>,
 }
 
 impl Status {
@@ -282,6 +289,54 @@ impl Status {
         self.repage();
     }
 
+    /// Gives each merge commit row the number, title and author of the pull request
+    /// it merged, and keeps only the author's changes, as far back as the page needs.
+    pub fn name_merge_rows(
+        &mut self,
+        repo: &Repo,
+        targets: &[Target],
+        sync_branches: &[String],
+        github: &GitHub,
+        cache: &mut Cache,
+    ) {
+        if self.live.is_empty() {
+            return;
+        }
+        let all = std::mem::take(&mut self.live);
+        let wanted = self.skip.saturating_add(self.take);
+        let mut window = wanted.clamp(1, all.len());
+        let only_authored = self.author.is_some();
+
+        loop {
+            // Newest first, so the last row in the window is its oldest.
+            let since = all[window - 1].when;
+            let mut merged = Vec::new();
+            for target in targets {
+                merged.extend(merged_pull_requests(
+                    repo,
+                    &target.sha,
+                    since,
+                    github,
+                    cache,
+                ));
+            }
+            cache.save();
+
+            let rows = all[..window].to_vec();
+            let named = name_merge_rows(rows, &merged, &self.authored, only_authored);
+            // Hidden rows must not count toward a full page.
+            let named = hide_sync_pull_requests(named, sync_branches, github, cache);
+            let whole = window == all.len();
+            if whole || named.len() >= wanted {
+                self.partial = !whole;
+                self.live = named;
+                break;
+            }
+            window = window.saturating_mul(2).min(all.len());
+        }
+        self.repage();
+    }
+
     pub(super) fn repage(&mut self) {
         self.page = self
             .live
@@ -300,20 +355,41 @@ pub fn status(
     take: usize,
     skip: usize,
     depth: usize,
+    order: ChangeOrder,
 ) -> Result<Status, NoAuthor> {
     let mut all = Vec::new();
+    let mut authored = Vec::new();
     let mut reverted: Vec<String> = Vec::new();
     let mut capped = false;
     let limit = format!("-{}", depth.max(1));
 
     for target in targets {
+        // A merge commit's author is whoever merged it, so the merged order matches
+        // the author on the commits inside each merge instead.
+        let row_author = if order == ChangeOrder::Merged {
+            None
+        } else {
+            author
+        };
         let found = records(
             repo,
             &[&limit, &target.sha],
             &target.scope,
             &target.label,
-            author,
+            row_author,
+            order,
         )?;
+        if order == ChangeOrder::Merged {
+            let commits = records(
+                repo,
+                &[&limit, &target.sha],
+                &target.scope,
+                &target.label,
+                author,
+                ChangeOrder::Commit,
+            )?;
+            authored.extend(commits);
+        }
         // Exactly the depth means git stopped because it was told to, not because
         // it ran out. Saying "of 355" then would be a number deplyd made up.
         capped |= found.len() >= depth;
@@ -337,5 +413,6 @@ pub fn status(
         reverted,
         skip,
         take,
+        authored,
     })
 }
