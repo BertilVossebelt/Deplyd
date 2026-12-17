@@ -10,6 +10,7 @@ use deplyd_core::git::Repo;
 use deplyd_core::github::GitHub;
 use deplyd_core::targets::{self, TargetSet};
 use deplyd_core::verdict;
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 pub(crate) fn report_run(
@@ -56,8 +57,18 @@ pub(crate) fn report_run(
         output.note("  fetching: so the commits in the run are here...");
     }
     let note = |line: &str| output.note(line);
-    let (deployed, earlier, lists) =
-        changes_of_run(context, repo, github, cache, &runs, position, None, note);
+    let remembered = BTreeMap::new();
+    let (deployed, earlier, lists) = changes_of_run(
+        context,
+        repo,
+        github,
+        cache,
+        &runs,
+        position,
+        None,
+        &remembered,
+        note,
+    );
     if let Some(wait) = github.rate_limited() {
         report_inputs::stop_for_spent_allowance(wait);
     }
@@ -71,7 +82,7 @@ pub(crate) fn report_run(
         return ExitCode::SUCCESS;
     }
 
-    let targets_json = run_targets_json(repo, web, &deployed, &earlier, &lists);
+    let targets_json = run_targets_json(repo, web, &deployed, &earlier, &remembered, &lists);
     terminal::print_json(&verdict::RunJson {
         run_id,
         environment: context.environment.clone(),
@@ -81,8 +92,9 @@ pub(crate) fn report_run(
 }
 
 /// What one run brought to each target it deployed: the changes since that
-/// target's deploy before it, by `author`, or by everyone when None. A list is
-/// None where there is no deploy before it among `runs`.
+/// target's deploy before it, by `author`, or by everyone when None. Without a
+/// deploy before it among `runs`, the changes since the target's commit in
+/// `remembered` count. A list is None where neither knows a commit before it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn changes_of_run(
     context: &Context,
@@ -92,6 +104,7 @@ pub(crate) fn changes_of_run(
     runs: &[deplyd_core::github::Run],
     position: usize,
     author: Option<&str>,
+    remembered: &BTreeMap<String, String>,
     note: impl Fn(&str),
 ) -> (
     TargetSet,
@@ -114,17 +127,17 @@ pub(crate) fn changes_of_run(
     let sync_branches = context.sync_branches();
     let mut lists: Vec<Option<Vec<deplyd_core::change_lists::Entry>>> = Vec::new();
     for target in &deployed.targets {
-        let Some(previous) = earlier.get(&target.label) else {
+        let Some(previous) = previous_commit(target, &earlier, remembered) else {
             lists.push(None);
             continue;
         };
         let mut entries =
-            deplyd_core::change_lists::deployed_since(repo, &previous.sha, target, author);
+            deplyd_core::change_lists::deployed_since(repo, &previous, target, author);
         if context.group_merged_commits() {
             entries = deplyd_core::change_lists::group_deployed(
                 entries,
                 repo,
-                &previous.sha,
+                &previous,
                 target,
                 sync_branches,
                 github,
@@ -148,6 +161,7 @@ pub(crate) fn run_targets_json(
     web: &WebBase,
     deployed: &TargetSet,
     earlier: &TargetSet,
+    remembered: &BTreeMap<String, String>,
     lists: &[Option<Vec<deplyd_core::change_lists::Entry>>],
 ) -> Vec<verdict::RunTargetJson> {
     let mut targets_json = Vec::new();
@@ -172,12 +186,28 @@ pub(crate) fn run_targets_json(
             label: target.label.clone(),
             commit: target.sha.clone(),
             state: target.state().to_string(),
-            previous_commit: previous.map(|previous| previous.sha.clone()),
+            previous_commit: previous_commit(target, earlier, remembered),
             previous_run_id: previous.map(|previous| previous.run_id),
             changes,
         });
     }
     targets_json
+}
+
+/// The commit a target ran before this deploy: from the deploy before it, or else
+/// from `remembered`.
+fn previous_commit(
+    target: &targets::Target,
+    earlier: &TargetSet,
+    remembered: &BTreeMap<String, String>,
+) -> Option<String> {
+    let mut previous = earlier
+        .get(&target.label)
+        .map(|previous| previous.sha.clone());
+    if previous.is_none() {
+        previous = remembered.get(&target.label).cloned();
+    }
+    previous
 }
 
 /// The pull request a change came in with, or its commit when there is none.

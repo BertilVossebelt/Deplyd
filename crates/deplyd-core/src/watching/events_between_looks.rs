@@ -33,16 +33,6 @@ impl RunState {
     }
 }
 
-/// A change that is live, kept by commit so two looks can be compared.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LiveChange {
-    /// "PR #412", or a short sha.
-    pub id: String,
-    pub title: String,
-    pub author: String,
-    pub label: String,
-}
-
 /// A run, or a deployment made outside Actions. Their ids come from separate
 /// counters, so the id alone could name both. A re-run keeps its id, so the
 /// attempt tells it apart.
@@ -61,7 +51,8 @@ pub const RUNS_REMEMBERED: usize = 500;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     pub runs: BTreeMap<RunKey, RunState>,
-    pub live: BTreeMap<String, LiveChange>,
+    /// The commit each target ran, by label.
+    pub target_commits: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -72,8 +63,6 @@ pub enum Kind {
     DeploySucceeded,
     #[serde(rename = "deploy.failed")]
     DeployFailed,
-    #[serde(rename = "change.live")]
-    ChangeLive,
 }
 
 impl Kind {
@@ -82,7 +71,6 @@ impl Kind {
             Kind::DeployStarted => "deploy.started",
             Kind::DeploySucceeded => "deploy.succeeded",
             Kind::DeployFailed => "deploy.failed",
-            Kind::ChangeLive => "change.live",
         }
     }
 }
@@ -98,17 +86,14 @@ pub struct Event {
     pub environment: String,
     /// Which target it concerns.
     pub label: String,
-    /// A run id, a pull request number, or a short sha.
+    /// A run id, or a deployment id.
     pub id: String,
     pub title: String,
     pub url: String,
-    /// Empty for a deploy, which is nobody's in particular.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub author: String,
-    /// Who started a deploy run on GitHub. Empty for a change.
+    /// Who started a deploy run on GitHub.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub actor: String,
-    /// When a deploy finished. Empty while it runs, and for a change.
+    /// When a deploy finished. Empty while it runs.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub finished_at: String,
     /// What a successful deploy brought, per target. The watcher fills it in,
@@ -139,25 +124,20 @@ pub fn changes(before: &Snapshot, after: &Snapshot, environment: &str) -> Vec<Ev
         }
     }
 
-    for (sha, change) in &after.live {
-        if !before.live.contains_key(sha) {
-            events.push(Event {
-                kind: Kind::ChangeLive,
-                environment: environment.to_string(),
-                label: change.label.clone(),
-                id: change.id.clone(),
-                title: change.title.clone(),
-                url: String::new(),
-                author: change.author.clone(),
-                actor: String::new(),
-                finished_at: String::new(),
-                targets: None,
-                deployment: false,
-            });
+    events
+}
+
+/// Keeps a finished run unfinished in `snapshot`, so comparing the next look
+/// with it announces the run again. The target commits stay those of `before`.
+pub fn hold_back(snapshot: &mut Snapshot, before: &Snapshot, event: &Event) {
+    for (key, state) in snapshot.runs.iter_mut() {
+        let id = key.id.to_string();
+        if id == event.id && key.deployment == event.deployment && state.finished() {
+            state.status = "in_progress".to_string();
+            state.conclusion = None;
         }
     }
-
-    events
+    snapshot.target_commits = before.target_commits.clone();
 }
 
 /// The snapshot the next look is compared with: `after`, plus the runs `before`
@@ -189,6 +169,8 @@ pub fn remember(before: Option<Snapshot>, mut after: Snapshot) -> Snapshot {
 /// comparing the look with it announces those runs and nothing else.
 pub fn baseline_before(snapshot: &Snapshot, since: i64) -> Snapshot {
     let mut baseline = snapshot.clone();
+    // These are the commits after those runs, not before them.
+    baseline.target_commits.clear();
     baseline.runs.retain(|_, state| {
         let updated = state.updated_at.parse::<jiff::Timestamp>();
         !updated.is_ok_and(|at| at.as_second() > since)
@@ -209,7 +191,6 @@ fn run_event(key: RunKey, state: &RunState, first_seen: bool, environment: &str)
             Some(word) if word != "failure" => format!("deploy {word}"),
             _ => "deploy failed".to_string(),
         },
-        (_, Kind::ChangeLive) => unreachable!("a run is not a change"),
     };
 
     Event {
@@ -219,7 +200,6 @@ fn run_event(key: RunKey, state: &RunState, first_seen: bool, environment: &str)
         id: key.id.to_string(),
         title,
         url: state.url.clone(),
-        author: String::new(),
         actor: state.actor.clone(),
         finished_at: if state.finished() {
             state.updated_at.clone()
@@ -245,11 +225,6 @@ pub fn parse_duration(text: &str) -> Option<std::time::Duration> {
     let value: u64 = digits.trim().parse().ok()?;
     let seconds = value.checked_mul(each)?;
     (value > 0).then(|| std::time::Duration::from_secs(seconds))
-}
-
-/// Which commits of a snapshot are live. Used by a watcher told to wait for one.
-pub fn is_live(snapshot: &Snapshot, sha: &str) -> bool {
-    snapshot.live.contains_key(sha)
 }
 
 /// One made-up event, shaped exactly like a real one, for `hooks test`. Waiting
@@ -309,7 +284,6 @@ pub fn sample_event_json() -> String {
         id: "10234567890".to_string(),
         title: "deploy succeeded".to_string(),
         url: format!("{web}/actions/runs/10234567890"),
-        author: String::new(),
         actor: "ada".to_string(),
         finished_at: "2026-11-28T14:03:00Z".to_string(),
         targets: Some(vec![RunTargetJson {

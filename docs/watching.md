@@ -1,9 +1,10 @@
 # Watch deploys
 
 `deplyd watch` keeps tabs on your deploys for you. It polls GitHub to catch each
-update: a deploy that starts, succeeds or fails, and a change that crosses from pending
-to live. As with `status`, `--environment`, `--author` and `--anyone` narrow down which
-changes the watch reports.
+update: a deploy that starts, succeeds or fails. Under a deploy that succeeded, it
+lists the changes the deploy brought. The watch reports every deploy. As with `status`,
+`--author` and `--anyone` narrow down which changes it lists under a deploy, and
+`--environment` picks the environment.
 
 A watch can run in four ways:
 
@@ -23,7 +24,7 @@ stop by themselves once that change is live, so you do not have to stop them. A
 with exit code `3`, `NOT DEPLYD`. An open pull request is waited for.
 
 ```bash
-deplyd watch --anyone --environment production   # every deploy and change in production
+deplyd watch --anyone --environment production   # every deploy in production, with everyone's changes
 deplyd watch pr 412 --for 2h                      # exits the moment it is live, with its verdict's code
 deplyd watch commit HEAD                          # exits the moment HEAD is live
 deplyd watch --every 5m --json                    # one JSON object per line, per event
