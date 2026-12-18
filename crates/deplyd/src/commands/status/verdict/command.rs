@@ -42,7 +42,7 @@ pub(crate) fn report_change(
         };
         terminal::print_json(&document);
     } else {
-        status::target_summary(context, targets, repo, web, None);
+        status::target_summary(context, targets, repo, web, None, options.show_skipped);
         print::change(targets, &report, web);
     }
 

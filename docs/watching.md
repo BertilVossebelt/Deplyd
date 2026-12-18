@@ -92,12 +92,12 @@ When the GitHub API rate limit runs out, a watch waits for it to reset.
 
 These options apply to every watch.
 
-| Option                | Description                                  |
-|-----------------------|----------------------------------------------|
-| `--every <duration>`  | poll interval, default 60s, minimum 10s      |
-| `--for <duration>`    | stop after this long                         |
-| `-B, --background`    | run in the background                        |
-| `--at-login`          | also start at every login                    |
-| `--at-boot`           | also start at every boot, for servers        |
+| Option                   | Description                             |
+|--------------------------|-----------------------------------------|
+| `-I, --every <duration>` | poll interval, default 60s, minimum 10s |
+| `-U, --for <duration>`   | stop after this long                    |
+| `-B, --background`       | run in the background                   |
+| `--at-login`             | also start at every login               |
+| `--at-boot`              | also start at every boot, for servers   |
 
 [< README](../README.md)

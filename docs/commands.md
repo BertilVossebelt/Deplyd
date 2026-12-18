@@ -137,7 +137,7 @@ and `watch`, `--take`, `--skip` and `--sort` to `status` only.
 | `-L, --look-back <runs>` | how many runs to read per deploy workflow, at most 100  | 15      |
 | `-T, --take <n>`         | how many changes to list                                | 10      |
 | `-S, --skip <n>`         | how many changes to skip, for paging                    | 0       |
-| `--sort <order>`         | order of the changes: `commit` or `merged`              | commit  |
+| `-O, --sort <order>`     | order of the changes: `commit` or `merged`              | commit  |
 
 With `commit`, each change is listed at the date of its newest commit. A pull request
 that was open for a while then appears below changes that were merged before it. With
@@ -152,7 +152,8 @@ These options apply to the commands in the last column.
 |--------------------------|----------------------------------------------------------|---------|----------------------------|
 | `-J, --json`             | machine-readable output, see [Scripting](scripting.md#json) |      | `status`, `watch`          |
 | `-R, --repo-path <path>` | the repo to open                                         | the cwd | anything that opens a repo |
+| `-K, --show-skipped`     | list every skipped step, not a count when there are more than 3 |  | `status` |
 | `-F, --force`            | rewrite a file that exists                               |         | `config init`              |
-| `-h, --help`             | show help; on `status` and `watch` also the report's terms |       | anything                   |
+| `-H, --help`             | show help; on `status` and `watch` also the report's terms |       | anything                   |
 
 [< README](../README.md)

@@ -36,13 +36,24 @@ fn styles() -> Styles {
     infer_subcommands = true,
     disable_help_subcommand = true,
     subcommand_required = true,
-    arg_required_else_help = false
+    arg_required_else_help = false,
+    disable_help_flag = true
 )]
 pub struct Cli {
     // Required, so a bare `deplyd` is the same missing-subcommand error as a
     // bare `deplyd list`, worded by the same code. One shape, not two.
     #[command(subcommand)]
     pub command: Command,
+
+    /// Print help
+    #[arg(
+        short = 'H',
+        short_alias = 'h',
+        long = "help",
+        global = true,
+        action = clap::ArgAction::Help
+    )]
+    help: Option<bool>,
 }
 
 /// Which repo. Every verb that opens one takes it.
@@ -115,8 +126,12 @@ pub struct PageOptions {
     pub skip: Option<u32>,
 
     /// Order of the changes: commit (newest commit) or merged (when it landed)
-    #[arg(long = "sort", global = true, value_name = "ORDER")]
+    #[arg(short = 'O', long = "sort", global = true, value_name = "ORDER")]
     pub sort: Option<ChangeOrder>,
+
+    /// List every skipped step, not only how many when there are more than 3
+    #[arg(short = 'K', long = "show-skipped", global = true)]
+    pub show_skipped: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -143,11 +158,11 @@ pub enum Command {
         action: Option<WatchAction>,
 
         /// Stop after this long, e.g. 30m or 2h
-        #[arg(long = "for", global = true, value_name = "DURATION")]
+        #[arg(short = 'U', long = "for", global = true, value_name = "DURATION")]
         duration: Option<String>,
 
         /// How often to look, default 60s
-        #[arg(long = "every", global = true, value_name = "DURATION")]
+        #[arg(short = 'I', long = "every", global = true, value_name = "DURATION")]
         every: Option<String>,
 
         /// Let go of the terminal and keep watching. deplyd list watchers lists them
@@ -401,6 +416,7 @@ pub struct Options {
     pub take: Option<u32>,
     pub skip: Option<u32>,
     pub sort: Option<ChangeOrder>,
+    pub show_skipped: bool,
     pub repo_path: Option<String>,
     pub json: bool,
     pub force: bool,
@@ -434,6 +450,7 @@ impl Command {
                 take: page.take,
                 skip: page.skip,
                 sort: page.sort,
+                show_skipped: page.show_skipped,
                 ..Options::from_report(options)
             },
             Command::Watch { options, .. } => Options::from_report(options),

@@ -114,7 +114,14 @@ pub(crate) fn report_status(
                 skip: skip as usize,
             },
         };
-        status::target_summary(context, targets, repo, web, Some(&pending));
+        status::target_summary(
+            context,
+            targets,
+            repo,
+            web,
+            Some(&pending),
+            options.show_skipped,
+        );
         print::status(context, targets, &report, web, depth);
     }
 
