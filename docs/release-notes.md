@@ -4,6 +4,21 @@ The changes in each Deplyd release that affect how you use it, newest first. Dow
 and checksums are on the [GitHub releases page](https://github.com/BertilVossebelt/Deplyd/releases).
 
 <details markdown open>
+<summary>0.14.0 · 2026-12-18</summary>
+
+**Added**
+
+- `--show-skipped` lists every skipped step of a target. See [Per target](output.md#per-target).
+- Short names for `--sort` (`-O`), `--show-skipped` (`-K`), `--for` (`-U`) and `--every` (`-I`).
+- `-H` is now the short name for `--help`, in capitals like the other flags. `-h` still works.
+
+**Changed**
+
+- A target with more than 3 skipped steps shows how many there are instead of their names, so `status` stays short.
+
+</details>
+
+<details markdown>
 <summary>0.13.0 · 2026-12-17</summary>
 
 **Added**
