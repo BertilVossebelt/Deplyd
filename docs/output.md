@@ -76,7 +76,7 @@ exits `3`.
 | the state   | `DEPLYD`, `VERIFIED` or `UNCERTAIN`, see [State](concepts.md#state)           |
 | `because`   | what made it uncertain: the run that failed, the run that could not be read, or the reading that did not hold |
 | `server`    | the commit the version endpoint named, or why it could not be asked. Another commit than the deployed one shows under `because` |
-| `skipped`   | steps the run skipped, as a warning. It does not change the target's state    |
+| `skipped`   | steps the run skipped, as a warning. It does not change the target's state. More than 3 show as a count; `--show-skipped` lists them all |
 
 A skipped step is a warning and not `UNCERTAIN`. Workflows can skip steps on purpose,
 and a skip does not have to mean the target was not deployed. Marking each skip

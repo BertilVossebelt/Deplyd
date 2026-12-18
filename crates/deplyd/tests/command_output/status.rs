@@ -34,6 +34,24 @@ fn skipped_steps_are_listed_one_per_line() {
 }
 
 #[test]
+fn more_than_three_skipped_steps_are_counted_unless_asked_for() {
+    let steps = ["Lint", "Build", "Warm the cache", "Notify"];
+    let world = deployed(&steps);
+    let status = ["status", "pr", "101", "-A", "Ada Lovelace"];
+
+    let (output, _) = world.sandbox.deplyd_stubbed(&status);
+    assert!(output.contains("4 steps"), "got:\n{output}");
+    assert!(output.contains("--show-skipped"), "got:\n{output}");
+    assert!(!output.contains("Warm the cache"), "got:\n{output}");
+
+    let shown = [&status[..], &["--show-skipped"]].concat();
+    let (output, _) = world.sandbox.deplyd_stubbed(&shown);
+    for step in steps {
+        assert!(output.contains(step), "{step} missing from:\n{output}");
+    }
+}
+
+#[test]
 fn the_status_report_dates_and_labels_every_change() {
     let world = deployed(&[]);
     let (output, code) = world

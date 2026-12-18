@@ -15,6 +15,9 @@ use deplyd_core::targets::{ServerCommit, ShaSource, Target, TargetSet};
 /// off the screen.
 pub(crate) const AUTHOR_WIDTH: usize = 16;
 
+/// Up to this many skipped steps are listed by name. More only get a count.
+const SKIPPED_SHOWN: usize = 3;
+
 /// How much of a list to show. `-T` and `-S` page every list, not just one.
 #[derive(Clone, Copy)]
 pub struct Page {
@@ -62,6 +65,7 @@ pub fn target_summary(
     repo: &deplyd_core::git::Repo,
     web: &WebBase,
     pending: Option<&Pending>,
+    show_skipped: bool,
 ) {
     let mark = terminal::glyphs();
 
@@ -124,11 +128,7 @@ pub fn target_summary(
             &terminal::link(&target.run_id.to_string(), &target.run_url),
         );
 
-        // One per line: a workflow can skip a dozen, and a run-on line hides which.
-        for (index, step) in target.skipped.iter().enumerate() {
-            let label = if index == 0 { "skipped" } else { "" };
-            field_styled(label, &step_text(step), WARN);
-        }
+        skipped_steps(&target.skipped, show_skipped);
 
         if let Some(pending) = pending {
             let list = pending.lists.get(target_index).and_then(Option::as_ref);
@@ -136,6 +136,20 @@ pub fn target_summary(
         }
 
         println!();
+    }
+}
+
+/// The steps the run skipped, one per line, or only how many when there are many.
+fn skipped_steps(skipped: &[String], show_all: bool) {
+    if skipped.len() > SKIPPED_SHOWN && !show_all {
+        let mark = terminal::glyphs();
+        let summary = format!("{} steps  {}  --show-skipped", skipped.len(), mark.dot);
+        field_styled("skipped", &summary, WARN);
+        return;
+    }
+    for (index, step) in skipped.iter().enumerate() {
+        let label = if index == 0 { "skipped" } else { "" };
+        field_styled(label, &step_text(step), WARN);
     }
 }
 
